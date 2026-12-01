@@ -23,7 +23,7 @@
 ### etl
 
 - **Rename:** the gnomAD table and the `gnomad_v3_af` column of `snv__staging_variant`, `snv__variant` and `snv__variant_partitioned`, in the init DDL, the open data insert, the SNV inserts and re-annotation, the table mapping and the data QA.
-- **Migration:** a manual script, once per database, in the format of the RAD-15 one: `ALTER TABLE … RENAME` for the table (base database) and `RENAME COLUMN` for the three variant tables (base and every `{tenant}_tenant`). [StarRocks docs](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/), 3.3.2+.
+- **Migration:** a manual script, once per database, in the format of the RAD-15 one: in the base database, `ALTER TABLE … RENAME` for `gnomad_genomes_v3` and `RENAME COLUMN` for `snv__staging_variant`; in every `{tenant}_tenant`, `RENAME COLUMN` for `snv__variant` and `snv__variant_partitioned`. [StarRocks docs](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/), 3.3.2+.
 - **Column position:** the rename keeps it, which the positional SNV inserts need. The post-check compares `DESC` with the init DDL (AC 4).
 - **Upgrade note:** the DAGs to pause, then the migration, before the deploy.
 - **Unchanged:** the legacy Iceberg table `gnomad_genomes_v3` and its source key, which really hold v3. The `open_data_release` journal is keyed by source name (`gnomad_joint`). No view reads the gnomAD columns.
