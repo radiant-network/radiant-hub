@@ -5,183 +5,158 @@
 - **Link:** [RAD-388](https://ferlab-crsj.atlassian.net/browse/RAD-388)
 - **Assigned reviewer:** TBD
 - **Status:** Draft
-- **Branches:** one per sub-task (see Tasks), sub-task keys to create: `feat/rad-<sub1>-gnomad-unversioned-names` (etl, portal, mcp), `feat/rad-<sub2>-gnomad-ui-names` (portal)
+- **Branches:** one per sub-task, named after its key (to create): etl, api and mcp (task 1), ui (task 2)
+- **Acceptance criteria (ticket, 2026-12-01):**
+  1. No gnomAD identifier contains `v3`, except the API alias, the legacy Iceberg table, the migration and old design docs.
+  2. The API returns `gnomad_af` and a deprecated `gnomad_v3_af` for one release. Filter and sort accept both keys.
+  3. A PostgreSQL migration changes `gnomad_v3_af` to `gnomad_af` in saved filters.
+  4. After the StarRocks migration, the `DESC` output of each table matches its init DDL.
+  5. Swagger files and clients are regenerated.
+  6. The MCP SQL, field lists and agent text use `gnomad_af`. No agent text says "gnomAD v3".
+  7. Labels do not change.
+  8. All tests pass.
 
 ## Chosen approach
 
-**Summary:** rename in place, with no data change. The ETL renames the StarRocks table and columns with `ALTER TABLE … RENAME [COLUMN]`, which keeps the column position that the positional inserts need. The portal renames its fields and keeps `gnomad_v3_af` as a deprecated alias for one release, in the responses, filters and sort. A PostgreSQL migration rewrites the saved filters and the table preferences. The MCP switches its SQL, field lists and agent text. Everything that reads StarRocks ships in one window. The UI rename follows in its own PR, protected by the alias.
-
-| Current | New |
-|---|---|
-| StarRocks table `gnomad_genomes_v3` (base database) | `gnomad_joint` |
-| Mapping key `starrocks_gnomad_genomes_v3` | `starrocks_gnomad_joint` |
-| Column `gnomad_v3_af` in `snv__staging_variant`, `snv__variant`, `snv__variant_partitioned` | `gnomad_af` |
-| API field `gnomad_v3_af` | `gnomad_af`, plus the deprecated `gnomad_v3_af` for one release |
-| External frequency cohort `"gnomad_genomes_v3"` | `"gnomad_joint"` |
-| Go `GnomadV3Af/Ac/An/Hom`, `GnomadGenomesV3Table`, `GnomadV3AfField` | `GnomadAf/Ac/An/Hom`, `GnomadJointTable`, `GnomadAfField` |
-| MCP output field `partner_gnomad_v3_af` | `partner_gnomad_af` |
-
-Labels do not change ("gnomAD 4.1.0", "gnomAD 4.1.0 Joint"). Translation keys follow the field names. The labels they carry stay the same.
+**Summary:** rename in place with no data change: StarRocks table `gnomad_genomes_v3` → `gnomad_joint`, column and API field `gnomad_v3_af` → `gnomad_af`, external frequency cohort `"gnomad_genomes_v3"` → `"gnomad_joint"`, with a deprecated `gnomad_v3_af` alias in the API for one release.
 
 ### etl
 
-- **DDL and SQL:** `init/gnomad_create_table.sql`, `gnomad_insert.sql`, the three `snv_*variant*_create_table.sql`, `snv_staging_variant_insert.sql`, `snv_staging_variant_reannotate.sql`, `snv_variant_insert.sql`.
-- **Mapping:** `starrocks_gnomad_genomes_v3` becomes `starrocks_gnomad_joint` in `radiant_tables.py`. The Iceberg key `iceberg_gnomad_joint` and its legacy table `gnomad_genomes_v3` (`ICEBERG_OPEN_DATA_PRE_CONTRACT_MAPPING`) stay as they are: that table really holds v3.
-- **Unchanged:** `open_data_release` is keyed by the Iceberg source (`gnomad_joint`), so it needs no change. No view reads the gnomAD columns.
-- **Data QA:** `sources/gnomad_genomes_v3.yml` → `gnomad_joint.yml`, the test names, `tests/gnomad_genomes_v3__validate_allele_counts.sql`, and the comment in `sources/snv_variant.yml`.
-- **Migration:** `migrations/RAD-388_gnomad_unversioned_names.sql`, run by hand once per database (the RAD-15 format):
-  - Base database: `ALTER TABLE gnomad_genomes_v3 RENAME gnomad_joint`, then `ALTER TABLE snv__staging_variant RENAME COLUMN gnomad_v3_af TO gnomad_af`.
-  - Each `{tenant}_tenant`: the same `RENAME COLUMN` on `snv__variant` and `snv__variant_partitioned`.
-  - Post-checks: the `DESC` output of each table matches its `init/*.sql` (same position), and `SHOW TABLES` lists `gnomad_joint`.
-  - Not re-runnable: a second run fails on the missing old name, which is harmless.
-- **Upgrade note:** `upgrade-notes/RAD-388.yaml`, `when: before`, with the DAGs to pause and the migration as the step.
-- **Tests:** `test_radiant_tables.py` and `test_open_data.py` (the mapping keys). The legacy Iceberg assertions stay.
+- **Rename:** the gnomAD table and the `gnomad_v3_af` column of `snv__staging_variant`, `snv__variant` and `snv__variant_partitioned`, in the init DDL, the open data insert, the SNV inserts and re-annotation, the table mapping and the data QA.
+- **Migration:** a manual script, once per database, in the format of the RAD-15 one: `ALTER TABLE … RENAME` for the table (base database) and `RENAME COLUMN` for the three variant tables (base and every `{tenant}_tenant`). [StarRocks docs](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/), 3.3.2+.
+- **Column position:** the rename keeps it, which the positional SNV inserts need. The post-check compares `DESC` with the init DDL (AC 4).
+- **Upgrade note:** the DAGs to pause, then the migration, before the deploy.
+- **Unchanged:** the legacy Iceberg table `gnomad_genomes_v3` and its source key, which really hold v3. The `open_data_release` journal is keyed by source name (`gnomad_joint`). No view reads the gnomAD columns.
+- **Readers:** the portal backend and the MCP, both in the same rollout window.
 
 ### portal (backend)
 
-- **Rename:** Go types, field and table vars, the repository SQL (`variants.go`, `germline_snv_occurrences.go`, `somatic_snv_occurrences.go`, `transcript_report.go`), and the cohort value in `VariantExternalFrequencies`.
-- **Deprecated alias, one release:**
-  - Responses: the 5 structs that return `gnomad_v3_af` (variant overview, germline and somatic occurrence, and their expanded forms) also return `gnomad_v3_af`, with the same value as `gnomad_af`. Swagger marks it `deprecated`.
-  - Filter and sort: a second `Field` with `Name: "gnomad_af"`, `Alias: "gnomad_v3_af"`, filterable and sortable, not selectable. Lookup goes through `GetAlias()`, so both keys resolve to the same column.
-- **PostgreSQL migration** `000048_rename_gnomad_v3_af.up.sql`, in one transaction:
-  - `saved_filter.queries`: the field key `"gnomad_v3_af"` becomes `"gnomad_af"`.
-  - `user_preference.content`: the column id `gnomad_v3_af` in `columnOrder`, `columnVisibility`, `columnSizing` and `columnPinning`. The ticket does not list this one; without it, the gnomAD column drops out of every saved table layout.
-  - Done as a text replace on `"gnomad_v3_af"` in the jsonb, limited to the rows that contain it. Running it twice changes nothing.
-- **Generated:** `make doc`, then the TS and Python clients.
-- **Cohort link (frontend files, in this PR):** `getCohortUrl` in `components/lib/external-links.ts` and its test, and the `public_cohorts.gnomad_genomes_v3` translation key (`en.json`, `fr.json`) go to `gnomad_joint`. They read the cohort value, which has no alias (see Tasks).
-- **Test data:** `test/data/sql/gnomad_genomes_v3.sql` → `gnomad_joint.sql`, the `snv__variant*.sql` DDL copies, the `snv__variant.tsv` headers, and the seed scripts (`build_seed.py`, `starrocks_schema.sql`, `qa_loci_export.sql`).
+- **Rename:** the field, the table reference and the SQL of the SNV occurrences, the variant overview, the external frequencies and the transcript report.
+- **Alias:** `gnomad_v3_af` stays for one release, with the same value as `gnomad_af`.
+  - Responses: both keys in the 5 payloads that return it (variant overview, germline and somatic occurrences, and their expanded forms), the old one marked deprecated in Swagger.
+  - Filter, sort and statistics: a second numeric field definition that maps `gnomad_v3_af` to the `gnomad_af` column, through the existing field alias mechanism, in the same field lists. The current UI's gnomAD facet is numeric and reads its range from statistics.
+- **PostgreSQL migration:** replaces the key `gnomad_v3_af` with `gnomad_af` in `saved_filter.queries` (AC 3) and in `user_preference.content` (saved table layouts hold the column id). Idempotent, applied at backend startup. It ships in the UI PR (task 2): the stored keys must switch when the UI switches, not before.
+- **Cohort link:** the frontend code that reads the cohort value (the gnomAD link and its translation key) changes in this PR, since the cohort value has no alias.
+- **Generated:** Swagger, TS and Python clients (AC 5).
+- **Test copies:** the hand-made StarRocks DDL copies, the fixtures and the seed scripts.
 
 ### portal (frontend)
 
-- **Fields:** `gnomad_af` in the germline and somatic SNV table settings (column id and accessor), the sliders, the interpretation dialogs, `germline-frequency-section`, `slider-variant-details-card` and `most-deleterious-consequence-card`.
-- **Facets:** `key` and `translation_key` in the 4 `portal-config.ts` files.
-- **Translations:** the `gnomad_v3_af*` keys become `gnomad_af*` in `en.json` and `fr.json`. The values stay.
-- **Stories and mocks:** `cells-mock.tsx`, `api-occurrence.tsx` and the slider stories.
-
-### cypress
-
-- `apiField` in `CaseEntity_Variants_Facets.ts` and `CaseEntity_Variants_SNV_Table.ts`, and `field` in `globalData.js`.
-- The reference saved filters (`cypress/fixtures/reference-saved-filters.json`) if they use the key.
+- **Rename:** the SNV table columns, the facets of the 4 portal configs, the sliders, the interpretation dialogs and the variant page read `gnomad_af`.
+- **Translations:** the keys follow the field names. The labels stay the same (AC 7).
+- **Cypress:** the SNV table and facet page objects, and the shared test data.
 
 ### mcp
 
-- **SQL** that reads StarRocks: `queries/{hits,carriers,charts}.py`, `schema_catalog.py` (columns, descriptions, examples). Output field `partner_gnomad_v3_af` → `partner_gnomad_af`.
-- **Field lists:** `api_fields.py` mirrors the backend. `test_api_fields.py` compares the sortable fields exactly, so during the alias release the list holds both `gnomad_af` and `gnomad_v3_af`. Filters and examples use only `gnomad_af`.
-- **Agent text:** `RARE_DEFINITION` and the comment in `domain/rules.py`, the tool docstrings (`cohort.py`, `occurrences.py`, `charts/{lollipop,venn}.py`), `docs/tools.md`, `librechat-local/agent-radiant-case.md`. "gnomAD v3 AF" becomes "gnomAD AF". No text names a version.
-- **Tests:** `test_cohort.py`, `test_hits.py`, `test_occurrences.py`.
+- **SQL:** the curated queries and the schema catalog read `gnomad_af`. The output field `partner_gnomad_v3_af` becomes `partner_gnomad_af`.
+- **Field lists:** they mirror the backend, which the CI checks exactly. During the alias release, the sortable list holds both keys.
+- **Agent text:** the rare-variant rule, the tool descriptions, the tool docs and the LibreChat agent say "gnomAD AF", with no version (AC 6).
 
 ## Modules impacted
 
 | Module | Area | Kind of change |
 |---|---|---|
-| etl | open data and SNV variant SQL, init DDL, `radiant_tables.py`, data QA, unit tests | modified |
-| etl | `migrations/RAD-388_*.sql`, `upgrade-notes/RAD-388.yaml` | new |
-| portal (backend) | types, repository SQL, field definitions (plus the deprecated alias), test data, seed scripts | modified |
-| portal (backend) | PostgreSQL migration `000048` | new |
-| portal (generated) | `backend/docs/`, `frontend/api/`, `cli/python/` | regenerated |
-| portal (frontend), backend PR | cohort link (`external-links.ts`, its test, the `public_cohorts` translation key) | modified |
-| portal (frontend), UI PR | SNV tables, sliders, dialogs, facets in the 4 portal configs, translation keys, stories | modified |
-| portal (cypress) | page objects, `globalData.js`, reference saved filters | modified |
-| mcp | queries, schema catalog, API field lists, agent text and docs, unit tests | modified |
+| etl | open data and SNV variant SQL, init DDL, table mapping, data QA, migration script, upgrade note | modified / new |
+| portal (backend) | SNV and variant fields, repository SQL, field alias, Swagger, generated clients, test copies, seed, cohort link, PostgreSQL migration (in the UI PR) | modified / new |
+| portal (frontend) | SNV tables, facets, sliders, dialogs, variant page, translation keys, stories, Cypress page objects | modified |
+| mcp | curated queries, schema catalog, API field lists, agent text | modified |
 
 ## Tasks
 
-Two sub-tasks of RAD-388, one branch each (the `git` rule). The alias removal is a separate follow-up ticket.
+One sub-task per component, one PR each. Cypress shares the UI sub-task and PR.
 
 | # | Task | Component | Content | Depends on | Shippable alone? |
 |---|---|---|---|---|---|
-| 1 | Rename the gnomAD schema, API and MCP | etl, api, mcp | **etl:** DDL, SQL, mapping, data QA, tests, migration, upgrade note.<br>**portal backend PR:** types, SQL, fields and alias, PostgreSQL migration, test data, seed, Swagger, clients, cohort link.<br>**mcp:** SQL, catalog, field lists, agent text, tests | — | no: its three PRs ship in one rollout window |
-| 2 | Rename the gnomAD fields in the UI | ui, cypress | **portal UI PR:** tables, facets, sliders, dialogs, shared components, translation keys, stories, Cypress POM and fixtures | Task 1 merged (branched from task 1's portal branch until then) | yes, once task 1 is deployed |
-| — | Remove the `gnomad_v3_af` alias (follow-up ticket) | api, mcp | the alias field, the deprecated response key, `gnomad_v3_af` in the MCP field lists | Task 2 released | yes |
+| 1a | Rename the gnomAD schema in the ETL | etl | DDL, SQL, mapping, data QA, StarRocks migration, upgrade note | — | no: one rollout window with 1b and 1c |
+| 1b | Rename the gnomAD field in the API | api | fields and alias, repository SQL, Swagger and clients, test copies, seed, cohort link | — | no: same window |
+| 1c | Rename the gnomAD field in the MCP | mcp | SQL, schema catalog, field lists, agent text | 1a and 1b merged (CI) | no: same window |
+| 2 | Rename the gnomAD fields in the UI | ui, cypress, api | UI, Cypress page objects and test data, PostgreSQL migration | Task 1 deployed | yes, once task 1 is deployed |
+| — | Remove the `gnomad_v3_af` alias | api, mcp | follow-up ticket, runs the PostgreSQL replace again | Task 2 released | yes |
 
-### How the split was made
+How the split was made: a PR must be safe to merge and deploy alone, so the line falls where a compatibility layer exists.
 
-The rule: a PR must be safe to merge and deploy on its own, and the line falls where a compatibility layer exists.
-
-- **StarRocks has no compatibility layer.** After `RENAME`, StarRocks cannot add a column under the old name, so every reader of the table and the column breaks at the migration: ETL, portal backend, MCP. They form one task, with the same branch in the three repos and one rollout window. Splitting them would not remove the coupling, only hide it.
-- **The API has one: the `gnomad_v3_af` alias.** The regenerated client keeps the deprecated field, and the old filter and sort keys still resolve. So the current frontend works unchanged against the new backend, and the UI rename can be its own PR, reviewed alone and merged later.
-- **The cohort value has none.** `"gnomad_genomes_v3"` becomes `"gnomad_joint"` with no alias, and the frontend reads it (`getCohortUrl`, the `public_cohorts` translation key). Those three small changes go in the backend PR, so the backend never ships without them. Merging both portal PRs at the same moment is not needed, and a release cut between the two merges stays safe.
-- **Size:** the UI PR is about 20 files of mechanical renaming, and the backend PR carries the logic (alias, migrations, SQL). Separate PRs let each one get the review it needs.
-- **Cypress goes with the UI PR:** its `apiField: 'gnomad_v3_af'` keeps working through the alias until then, and the POM follows the UI column ids.
-
-No UX task. No Labels task: no label changes.
+- **StarRocks has none.** After a rename, StarRocks cannot add a column under the old name. Every reader (ETL, portal backend, MCP) breaks at the migration, so they form one task, deployed in one window.
+- **The API has one: the alias.** The current UI works unchanged against the new backend. The UI rename, about 20 files of renaming, gets its own PR and its own review.
+- **The cohort value has none.** Its only reader in the UI ships in the backend PR, so the two portal PRs need not merge at the same moment.
+- **Stored user data follows the UI.** Saved filters and layouts hold the key the UI knows. Migrated at task 1, the current UI would no longer show them in the gnomAD facet and would reset the column's position and size. Migrated at task 2, they switch with the UI and include the filters saved during the alias period.
+- **Cypress goes with the UI:** its page objects follow the UI column ids, and the alias keeps them working until then.
 
 No UX task. No Labels task: no label changes.
 
 ## Merge and rollout order
 
-Merge: task 1 (etl → portal backend PR → mcp), then task 2 (portal UI PR). The MCP CI checks its catalog against ETL `main` and its field lists against portal `main`. So the MCP PR stays red until the ETL and the portal backend are merged, and MCP `main` is red between the ETL merge and the MCP merge. Merge the three task 1 PRs the same day. Task 2 merges whenever it is approved.
+On QA, a merge to `main` deploys the portal and the MCP, so the window opens with the backend merge. The ETL image is built and loaded by hand. Before the StarRocks migration, the new ETL, backend and MCP fail; after it, the old ones.
 
-The StarRocks rename breaks the old readers at once. Steps 1 to 4 happen in one window, QA first, then prod:
+**Task 1 on QA**
 
-1. Pause `radiant-import`, `radiant-import-open-data`, `radiant-reannotate-open-data`, and check that no run is in progress.
-2. Run the StarRocks migration (base database, then every tenant).
-3. Deploy the ETL, the portal (backend PR) and the MCP. The backend runs the PostgreSQL migration at startup.
-4. Unpause the DAGs.
-5. Run the Cypress nightly on QA.
-6. Later, with any portal release: task 2. Nothing to do on the data.
+1. Merge the ETL PR the same day, just before the window, and tell the team: an ETL image built from `main` now carries the rename. Build the image, but do not load it yet.
+2. Announce the QA window: SNV lists, variant pages and transcript reports are down from step 4 to step 5, MCP rare-variant queries until step 6.
+3. Pause `radiant-import`, `radiant-import-open-data` and `radiant-reannotate-open-data`, and wait for the running jobs. Otherwise an import fails mid-run.
+4. Merge the portal backend PR, which deploys QA, and wait for the new backend to be up. If the build or the deploy fails, stop here: StarRocks is untouched and the old backend still works.
+5. Run the StarRocks migration, on the base database then every tenant.
+6. Re-run the MCP PR CI (it checks against ETL and portal `main`), merge it, and wait for its deploy.
+7. Load the ETL image, unpause the DAGs and run the Cypress nightly.
+8. Open portal branches merge `main`. Otherwise their Ferlease fails on SNV lists (not verified, see open questions).
 
-If the order is broken:
+**Task 1 in prod** (nothing deploys on its own)
 
-| Missing | Effect |
-|---|---|
-| StarRocks migration before the new ETL | Every import fails on the unknown table or column. The open-data refresh reports `gnomad_joint` as missing. |
-| StarRocks migration before the new backend | Every SNV list, variant overview and transcript report returns 500. |
-| New MCP after the migration | The rare-variant filters and the curated queries of the MCP fail. |
-| Cohort link outside the backend PR | The public cohorts table shows the raw key with no gnomAD link (cohort value, no alias). That is why it is in the backend PR. |
-| Task 2 deployed before task 1 | The UI sends `gnomad_af`, which the old backend does not know: the gnomAD filter and sort return 400. Task 2 merges after task 1. |
+9. Announce the window, pause the three DAGs, run the StarRocks migration, deploy the ETL, the portal backend and the MCP right away, then unpause the DAGs.
+
+**Rollback:** the data does not change, so renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
+
+**Task 2**
+
+10. Its merge deploys QA. In prod, it ships with the next portal release, after step 9. The backend applies the PostgreSQL migration at startup. Before task 1, the UI's `gnomad_af` filter and sort would get a 400.
+
+No backfill and no feature flag: the data does not change.
 
 ## Test strategy
 
 ### etl
 
-- **AC 1, 4:** unit tests on the mapping. A StarRocks integration test runs the open data insert and the SNV inserts on the new DDL. On QA, the migration's `DESC` post-check against `init/*.sql`.
+- **AC 4, 8:** unit tests on the table mapping. A StarRocks integration test runs the open data and SNV inserts on the new DDL. On QA, the migration post-check.
 
 ### portal (backend)
 
-- **AC 2:** handler and repository tests: the responses carry `gnomad_af` and `gnomad_v3_af`, equal. Filter and sort by each key give the same SQL (`repositories_test.go`).
-- **AC 3:** a migration test: a saved filter and a table preference with `gnomad_v3_af` come out with `gnomad_af`, and the other keys stay the same.
-- **AC 5:** the Swagger diff shows the renames plus the deprecated fields, and the clients regenerate.
-- **Cohort link:** unit test on `getCohortUrl('gnomad_joint', …)`.
-- **Compatibility:** the current frontend's tests and build pass against the regenerated client, untouched apart from the cohort link.
+- **AC 2:** handler and repository tests: both keys in the responses, equal. Filter, sort and statistics by either key read the same column.
+- **AC 3 (task 2):** migration test on a saved filter and a table preference: the old key is replaced, the rest is unchanged.
+- **AC 5:** the Swagger diff shows the renames and the deprecated fields.
+- **Compatibility:** the current UI builds and its tests pass against the regenerated client.
 
 ### portal (frontend)
 
-- **AC 7:** the table settings browser tests assert the same labels and tooltips under the new id.
-- **AC 1:** after task 2, `git grep -i -E "gnomad_?v3|gnomad_genomes_v3"` lists only the exceptions of the AC.
+- **AC 7:** the table settings browser tests check the same labels under the new column ids. The cohort link unit test covers `gnomad_joint`.
+- **AC 7:** Cypress: the existing SNV table and facet specs, with updated page objects, prove the column and the filter. No new spec.
+- **AC 1:** after task 2, a grep for `gnomad_v3` and `gnomad_genomes_v3` lists only the exceptions.
 
 ### mcp
 
-- **AC 6:** the unit tests and the CI catalog check against the ETL and portal `main`. A grep for "gnomAD v3" in the agent text returns nothing.
+- **AC 6:** unit tests, and the CI checks of the catalog and field lists against ETL and portal `main`. A grep finds no "gnomAD v3" in the agent text.
 
 ### QA (manual)
 
-- **AC 3, 7:** on QA after the window, with the current UI: a saved filter on gnomAD still applies, a saved table layout still shows the gnomAD column, and the public cohorts table keeps its label and gnomAD link.
-- **AC 6:** one MCP query on rare variants for one case.
-- **AC 7:** on QA after task 2: the same labels on the SNV tables, the facets, the slider and the variant page.
-- The Cypress nightly passes after each task.
+- **AC 2, 7:** after the window, with the current UI: a saved gnomAD filter shows in the facet and applies, the facet shows its range, a saved table layout keeps the gnomAD column with its position and size, and the public cohorts table keeps its label and gnomAD link.
+- **AC 6:** one MCP rare-variant query on one case.
+- **AC 3, 7:** after task 2: the same checks on the migrated filters and layouts, including a filter saved during the alias period.
 
 ## Risks and coverage
 
-| Risk | How it is covered |
-|---|---|
-| Interoperability: breaking rename of a StarRocks table and column, an API field and an enum value | Single window for every StarRocks reader (task 1). Deprecated alias on the API field for the current UI, open browser tabs, the MCP and `radiant_python` scripts. Each boundary checked with the `impact` skill before the PRs. |
-| Ferlease previews on QA: open portal branches still select `gnomad_v3_af` | They fail on SNV lists after the QA migration, and no API alias helps. Announce the QA window, and have open branches merge `main` once the task 1 portal PR is merged. |
-| User data: saved filters and table layouts keyed by the old name | PostgreSQL migration on both tables, with a test. |
+The story checks no business risk. The technical risks of the rename are covered by the rollout order and the alias.
 
 ## Frozen scope
 
 ### all
 
-- The legacy Iceberg table `gnomad_genomes_v3`, the `iceberg_gnomad_joint` key and the legacy/contract switch.
+- The legacy Iceberg table, its source key and the legacy/contract switch.
 - The choice of gnomAD callset.
-- Old design docs and old specs (`etl/design/SJRA-1811-*`, `docs/features/RAD-1-*`, `RAD-41-*`): historical, left as they are.
-- No alias in StarRocks (StarRocks cannot add a column with the old name after a rename) and no alias on the cohort value: the frontend code that reads it ships in the backend PR.
-- No re-annotation: the data does not change.
+- Old design docs and specs: historical, left as they are.
+- No alias in StarRocks and none on the cohort value.
+- No re-annotation.
 
-### portal
+### portal (frontend)
 
 - Labels and their translations.
+- Table layouts kept only in the browser cache: no migration. After task 2, a user with no server-side layout gets the default layout again, as for any renamed column.
 
 ## Open questions
 
@@ -189,18 +164,22 @@ If the order is broken:
 
 - **Reviewer:** TBD.
 - **Components:** the ticket has `api` and `etl`. Proposal: add `ui`, `cypress` and `mcp`.
-- **Sub-tasks:** the two tasks above are to be created under RAD-388. Their keys set the branch names.
-- **Ferleases:** to confirm that the Ferlease previews read QA's StarRocks (assumed in Risks).
-- **`user_preference` in the migration:** not in the ticket. Proposal: include it (see portal backend).
+- **Sub-tasks:** the four sub-tasks (etl, api, mcp, ui with cypress) are to be created under RAD-388. Their keys set the branch names.
+- **`user_preference` migration:** not in the ticket. Proposal: include it.
+- **Saved-filter migration timing:** the ticket runs it in the window. The plan runs it with task 2 (see Tasks). Proposal: confirm with the PO and update the ticket's rollout.
 
 ### etl
 
-- **StarRocks version:** `RENAME COLUMN` needs 3.3.2+. Check the version of QA and prod before the window.
-- **Migration duration:** a rename is metadata-only. Check it on QA (`SHOW ALTER TABLE COLUMN`) before prod.
+- **StarRocks version:** `RENAME COLUMN` needs 3.3.2+. QA runs 4.0.16. Check prod before its window.
+- **`shared_data` mode:** try `RENAME` and `RENAME COLUMN` on a scratch table on QA before the window.
+- **Window duration:** a rename is metadata-only, so minutes are expected. On QA, the portal build and deploy and the MCP CI set it. Measure the migration on QA and announce the prod window from it.
+- **Order with RAD-70:** its StarRocks load of the RAD-433 columns touches the same table and insert, and its ACMG POC reads `gnomad_genomes_v3`. Proposal: RAD-388 goes first, and RAD-70 writes and reads `gnomad_joint`.
 
 ### portal (backend)
 
-- **Migration number:** `000048` may collide with another open branch. Renumber at merge if needed.
+- **Ferleases:** confirm that the previews read QA's StarRocks (rollout step 8).
+- **Migration number:** the next number may collide with another open branch. Renumber at merge if needed.
+- **Prod deploy:** confirm that the portal and the MCP reach prod by release only, not on merge.
 
 ## Approval
 
