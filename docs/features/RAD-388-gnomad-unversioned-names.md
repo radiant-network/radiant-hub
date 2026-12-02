@@ -24,10 +24,10 @@
 
 - **Rename:** the gnomAD table and the `gnomad_v3_af` column of `snv__staging_variant`, `snv__variant` and `snv__variant_partitioned`, in the init DDL, the open data insert, the SNV inserts and re-annotation, the table mapping and the data QA.
 - **Migration:** a manual script, once per database, in the format of the RAD-15 one: in the base database, `ALTER TABLE … RENAME` for `gnomad_genomes_v3` and `RENAME COLUMN` for `snv__staging_variant`; in every `{tenant}_tenant`, `RENAME COLUMN` for `snv__variant` and `snv__variant_partitioned`. [StarRocks docs](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/), 3.3.2+.
-- **Legacy view:** the migration then creates a view `gnomad_genomes_v3` on `gnomad_joint` in the base database, so the readers of the old table name keep working: the old portal backend until its deploy, the RAD-70 ACMG POC, ad hoc queries. It does not cover the renamed `gnomad_v3_af` column, which keeps its name in no table. Not in the init DDL: new deployments have no legacy reader. The alias-removal ticket drops it.
+- **Legacy view:** the migration then creates a view `gnomad_genomes_v3` on `gnomad_joint` in the base database (`CREATE VIEW IF NOT EXISTS`, so a re-run is safe), so the readers of the old table name keep working: the RAD-70 ACMG POC, ad hoc queries, and the old portal backend until its deploy. For that backend it saves only the transcript report and the external frequencies: its SNV lists and variant header read the `gnomad_v3_af` column, which keeps its name in no table and breaks at the migration. Non-admin users read it only with the Ranger view policy of task 1b (see portal backend). Not in the init DDL: new deployments have no legacy reader. The alias-removal ticket drops it.
 - **Column position:** the rename keeps it, which the positional SNV inserts need. The post-check compares `DESC` with the init DDL (AC 4).
 - **Upgrade note:** the DAGs to pause, then the migration, before the deploy.
-- **Unchanged:** the legacy Iceberg table `gnomad_genomes_v3` and its source key, which really hold v3. The `open_data_release` journal is keyed by source name (`gnomad_joint`). No view reads the gnomAD columns.
+- **Unchanged:** the legacy Iceberg table `gnomad_genomes_v3` and its source key, which really hold v3. The `open_data_release` journal is keyed by source name (`gnomad_joint`). No view reads the `gnomad_v3_af` column.
 - **Readers:** the portal backend and the MCP, both in the same rollout window.
 
 ### portal (backend)
@@ -38,6 +38,11 @@
   - Filter, sort and statistics: a second numeric field definition that maps `gnomad_v3_af` to the `gnomad_af` column, through the existing field alias mechanism, in the same field lists. The current UI's gnomAD facet is numeric and reads its range from statistics.
 - **PostgreSQL migration:** replaces the key `gnomad_v3_af` with `gnomad_af` in `saved_filter.queries` (AC 3) and in `user_preference.content` (saved table layouts hold the column id). Idempotent, applied at backend startup. It ships in the UI PR (task 2): the stored keys must switch when the UI switches, not before.
 - **Cohort link:** the frontend code that reads the cohort value (the gnomAD link and its translation key) changes in this PR, since the cohort value has no alias.
+- **Ranger view policy:** `BootstrapMaskingPolicies` adds `sr_access_shared_views`, through `EnsureViewAccessPolicy`: SELECT on every view (`*`) of the base database, for the same roles as `sr_access_shared`.
+  - Why: users read StarRocks under their own JWT, through the mysql-proxy, so Ranger decides. In Ranger, `table` and `view` are sibling resources and one policy cannot cover both. The base database has only `sr_access_shared`, a table policy, so no user can read a view there. The `auth` database and each tenant already have a `*_views` companion for this reason.
+  - Proof, on the local stack (2026-12-02): as `cbtn-lab`, a non-admin demo user, a view on `gnomad_genomes_v3` in the base database gives `Access denied; you need (at least one of) the SELECT privilege(s) on VIEW`, while the table returns its rows. With this policy added, the view returns the same rows.
+  - Why `*`: the same shape as the other `*_views` policies. The base database holds only non-PII reference data, whose tables every user already reads, so the policy opens nothing new. It stays after the legacy view is dropped, ready for the next view there.
+  - Applied by `cmd/refresh-tenants`, not by the API: it needs the Ranger admin credentials (see rollout).
 - **Generated:** Swagger, TS and Python clients (AC 5).
 - **Test copies:** the hand-made StarRocks DDL copies, the fixtures and the seed scripts.
 
@@ -58,7 +63,7 @@
 | Module | Area | Kind of change |
 |---|---|---|
 | etl | open data and SNV variant SQL, init DDL, table mapping, data QA, migration script, upgrade note | modified / new |
-| portal (backend) | SNV and variant fields, repository SQL, field alias, Swagger, generated clients, test copies, seed, cohort link, PostgreSQL migration (in the UI PR) | modified / new |
+| portal (backend) | SNV and variant fields, repository SQL, field alias, Ranger view policy of the base database, Swagger, generated clients, test copies, seed, cohort link, PostgreSQL migration (in the UI PR) | modified / new |
 | portal (frontend) | SNV tables, facets, sliders, dialogs, variant page, translation keys, stories, Cypress page objects | modified |
 | mcp | curated queries, schema catalog, API field lists, agent text | modified |
 
@@ -69,7 +74,7 @@ One sub-task per component, one PR each. Cypress shares the UI sub-task and PR.
 | # | Task | Component | Content | Depends on | Shippable alone? |
 |---|---|---|---|---|---|
 | 1a | Rename the gnomAD schema in the ETL | etl | DDL, SQL, mapping, data QA, StarRocks migration, upgrade note | — | no: one rollout window with 1b and 1c |
-| 1b | Rename the gnomAD field in the API | api | fields and alias, repository SQL, Swagger and clients, test copies, seed, cohort link | — | no: same window |
+| 1b | Rename the gnomAD field in the API | api | fields and alias, repository SQL, Ranger view policy, Swagger and clients, test copies, seed, cohort link | — | no: same window |
 | 1c | Rename the gnomAD field in the MCP | mcp | SQL, schema catalog, field lists, agent text | 1a and 1b merged (CI) | no: same window |
 | 2 | Rename the gnomAD fields in the UI | ui, cypress, api | UI, Cypress page objects and test data, PostgreSQL migration | Task 1 deployed | yes, once task 1 is deployed |
 | — | Remove the `gnomad_v3_af` alias and the legacy view | api, mcp, etl | follow-up ticket, runs the PostgreSQL replace again, drops the view once RAD-70 reads `gnomad_joint` | Task 2 released | yes |
@@ -91,23 +96,24 @@ On QA, a merge to `main` deploys the portal and the MCP, so the window opens wit
 **Task 1 on QA**
 
 1. Merge the ETL PR the same day, just before the window, and tell the team: an ETL image built from `main` now carries the rename. Build the image, but do not load it yet.
-2. Announce the QA window: SNV lists, variant pages and transcript reports are down from step 4 to step 5, MCP rare-variant queries until step 6.
+2. Announce the QA window: SNV lists, variant pages and transcript reports are down from step 4 to step 6, MCP rare-variant queries until step 7.
 3. Pause `radiant-import`, `radiant-import-open-data` and `radiant-reannotate-open-data`, and wait for the running jobs. Otherwise an import fails mid-run.
 4. Merge the portal backend PR, which deploys QA, and wait for the new backend to be up. If the build or the deploy fails, stop here: StarRocks is untouched and the old backend still works.
-5. Run the StarRocks migration, on the base database then every tenant.
-6. Re-run the MCP PR CI (it checks against ETL and portal `main`), merge it, and wait for its deploy.
-7. Load the ETL image, unpause the DAGs and run the Cypress nightly.
-8. Open portal branches merge `main`. Otherwise their Ferlease fails on SNV lists (not verified, see open questions).
+5. Run `cmd/refresh-tenants` from `main`, which creates the Ranger view policy. Without it, users cannot read the legacy view. It is idempotent and harmless before the view exists.
+6. Run the StarRocks migration, on the base database then every tenant.
+7. Re-run the MCP PR CI (it checks against ETL and portal `main`), merge it, and wait for its deploy.
+8. Load the ETL image, unpause the DAGs and run the Cypress nightly.
+9. Open portal branches merge `main`. Otherwise their Ferlease fails on SNV lists (not verified, see open questions).
 
 **Task 1 in prod** (nothing deploys on its own)
 
-9. Announce the window, pause the three DAGs, run the StarRocks migration, deploy the ETL, the portal backend and the MCP right away, then unpause the DAGs.
+10. Announce the window, run `cmd/refresh-tenants` from the release that carries task 1b, pause the three DAGs, run the StarRocks migration, deploy the ETL, the portal backend and the MCP right away, then unpause the DAGs.
 
-**Rollback:** the data does not change, so dropping the legacy view and renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
+**Rollback:** the data does not change, so dropping the legacy view and renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. The Ranger view policy can stay: it grants only reads of the base database's views. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
 
 **Task 2**
 
-10. Its merge deploys QA. In prod, it ships with the next portal release, after step 9. The backend applies the PostgreSQL migration at startup. Before task 1, the UI's `gnomad_af` filter and sort would get a 400.
+11. Its merge deploys QA. In prod, it ships with the next portal release, after step 10. The backend applies the PostgreSQL migration at startup. Before task 1, the UI's `gnomad_af` filter and sort would get a 400.
 
 No backfill and no feature flag: the data does not change.
 
@@ -123,6 +129,7 @@ No backfill and no feature flag: the data does not change.
 - **AC 3 (task 2):** migration test on a saved filter and a table preference: the old key is replaced, the rest is unchanged.
 - **AC 5:** the Swagger diff shows the renames and the deprecated fields.
 - **Compatibility:** the current UI builds and its tests pass against the regenerated client.
+- **Ranger view policy:** the `BootstrapMaskingPolicies` test asserts `sr_access_shared_views` (base database, view `*`, the shared roles), as for the other `*_views` policies.
 
 ### portal (frontend)
 
@@ -138,6 +145,7 @@ No backfill and no feature flag: the data does not change.
 
 - **AC 2, 7:** after the window, with the current UI: a saved gnomAD filter shows in the facet and applies, the facet shows its range, a saved table layout keeps the gnomAD column with its position and size, and the public cohorts table keeps its label and gnomAD link.
 - **AC 6:** one MCP rare-variant query on one case.
+- **Legacy view:** a non-admin user reads `gnomad_genomes_v3` through the MCP, as the RAD-70 POC does.
 - **AC 3, 7:** after task 2: the same checks on the migrated filters and layouts, including a filter saved during the alias period.
 
 ## Risks and coverage
@@ -176,11 +184,11 @@ The story checks no business risk. The technical risks of the rename are covered
 - **Window duration:** a rename is metadata-only, so minutes are expected. On QA, the portal build and deploy and the MCP CI set it. Measure the migration on QA and announce the prod window from it.
 - **Order with RAD-70:** its StarRocks load of the RAD-433 columns touches the same table and insert. Proposal: RAD-388 goes first, and RAD-70 writes and reads `gnomad_joint`. Its ACMG POC keeps working through the legacy view until then; the view does not show the columns added later.
 - **Legacy view and AC 1:** the view name keeps `v3` until the follow-up ticket. Proposal: add it to the AC 1 exceptions in the ticket.
-- **Legacy view access:** check on QA that the Ranger policies of the base database let the users who read `gnomad_joint` read the view too.
 
 ### portal (backend)
 
-- **Ferleases:** confirm that the previews read QA's StarRocks (rollout step 8).
+- **Ferleases:** confirm that the previews read QA's StarRocks (rollout step 9).
+- **`refresh-tenants` on QA and prod:** it needs the StarRocks root and Ranger admin credentials. Confirm who runs it at steps 5 and 10.
 - **Migration number:** the next number may collide with another open branch. Renumber at merge if needed.
 - **Prod deploy:** confirm that the portal and the MCP reach prod by release only, not on merge.
 
