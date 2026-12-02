@@ -7,7 +7,7 @@
 - **Status:** Draft
 - **Branches:** one per sub-task, named after its key (to create): etl, api and mcp (task 1), ui (task 2)
 - **Acceptance criteria (ticket, 2026-12-01):**
-  1. No gnomAD identifier contains `v3`, except the API alias, the legacy Iceberg table, the migration and old design docs.
+  1. No gnomAD identifier contains `v3`, except the API alias, the legacy Iceberg table, the migration and old design docs. The plan adds the legacy StarRocks view (see open questions).
   2. The API returns `gnomad_af` and a deprecated `gnomad_v3_af` for one release. Filter and sort accept both keys.
   3. A PostgreSQL migration changes `gnomad_v3_af` to `gnomad_af` in saved filters.
   4. After the StarRocks migration, the `DESC` output of each table matches its init DDL.
@@ -24,6 +24,7 @@
 
 - **Rename:** the gnomAD table and the `gnomad_v3_af` column of `snv__staging_variant`, `snv__variant` and `snv__variant_partitioned`, in the init DDL, the open data insert, the SNV inserts and re-annotation, the table mapping and the data QA.
 - **Migration:** a manual script, once per database, in the format of the RAD-15 one: in the base database, `ALTER TABLE … RENAME` for `gnomad_genomes_v3` and `RENAME COLUMN` for `snv__staging_variant`; in every `{tenant}_tenant`, `RENAME COLUMN` for `snv__variant` and `snv__variant_partitioned`. [StarRocks docs](https://docs.starrocks.io/docs/sql-reference/sql-statements/table_bucket_part_index/ALTER_TABLE/), 3.3.2+.
+- **Legacy view:** the migration then creates a view `gnomad_genomes_v3` on `gnomad_joint` in the base database, so the readers of the old table name keep working: the old portal backend until its deploy, the RAD-70 ACMG POC, ad hoc queries. It does not cover the renamed `gnomad_v3_af` column, which keeps its name in no table. Not in the init DDL: new deployments have no legacy reader. The alias-removal ticket drops it.
 - **Column position:** the rename keeps it, which the positional SNV inserts need. The post-check compares `DESC` with the init DDL (AC 4).
 - **Upgrade note:** the DAGs to pause, then the migration, before the deploy.
 - **Unchanged:** the legacy Iceberg table `gnomad_genomes_v3` and its source key, which really hold v3. The `open_data_release` journal is keyed by source name (`gnomad_joint`). No view reads the gnomAD columns.
@@ -71,11 +72,11 @@ One sub-task per component, one PR each. Cypress shares the UI sub-task and PR.
 | 1b | Rename the gnomAD field in the API | api | fields and alias, repository SQL, Swagger and clients, test copies, seed, cohort link | — | no: same window |
 | 1c | Rename the gnomAD field in the MCP | mcp | SQL, schema catalog, field lists, agent text | 1a and 1b merged (CI) | no: same window |
 | 2 | Rename the gnomAD fields in the UI | ui, cypress, api | UI, Cypress page objects and test data, PostgreSQL migration | Task 1 deployed | yes, once task 1 is deployed |
-| — | Remove the `gnomad_v3_af` alias | api, mcp | follow-up ticket, runs the PostgreSQL replace again | Task 2 released | yes |
+| — | Remove the `gnomad_v3_af` alias and the legacy view | api, mcp, etl | follow-up ticket, runs the PostgreSQL replace again, drops the view once RAD-70 reads `gnomad_joint` | Task 2 released | yes |
 
 How the split was made: a PR must be safe to merge and deploy alone, so the line falls where a compatibility layer exists.
 
-- **StarRocks has none.** After a rename, StarRocks cannot add a column under the old name. Every reader (ETL, portal backend, MCP) breaks at the migration, so they form one task, deployed in one window.
+- **StarRocks has one for the table, none for the column.** The legacy view keeps the old table name readable. A column cannot keep its old name, so every reader of `gnomad_v3_af` (ETL, portal backend, MCP) breaks at the migration: they form one task, deployed in one window.
 - **The API has one: the alias.** The current UI works unchanged against the new backend. The UI rename, about 20 files of renaming, gets its own PR and its own review.
 - **The cohort value has none.** Its only reader in the UI ships in the backend PR, so the two portal PRs need not merge at the same moment.
 - **Stored user data follows the UI.** Saved filters and layouts hold the key the UI knows. Migrated at task 1, the current UI would no longer show them in the gnomAD facet and would reset the column's position and size. Migrated at task 2, they switch with the UI and include the filters saved during the alias period.
@@ -102,7 +103,7 @@ On QA, a merge to `main` deploys the portal and the MCP, so the window opens wit
 
 9. Announce the window, pause the three DAGs, run the StarRocks migration, deploy the ETL, the portal backend and the MCP right away, then unpause the DAGs.
 
-**Rollback:** the data does not change, so renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
+**Rollback:** the data does not change, so dropping the legacy view and renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
 
 **Task 2**
 
@@ -150,7 +151,7 @@ The story checks no business risk. The technical risks of the rename are covered
 - The legacy Iceberg table, its source key and the legacy/contract switch.
 - The choice of gnomAD callset.
 - Old design docs and specs: historical, left as they are.
-- No alias in StarRocks and none on the cohort value.
+- No alias on the renamed column in StarRocks and none on the cohort value.
 - No re-annotation.
 
 ### portal (frontend)
@@ -173,7 +174,9 @@ The story checks no business risk. The technical risks of the rename are covered
 - **StarRocks version:** `RENAME COLUMN` needs 3.3.2+. QA runs 4.0.16. Check prod before its window.
 - **`shared_data` mode:** try `RENAME` and `RENAME COLUMN` on a scratch table on QA before the window.
 - **Window duration:** a rename is metadata-only, so minutes are expected. On QA, the portal build and deploy and the MCP CI set it. Measure the migration on QA and announce the prod window from it.
-- **Order with RAD-70:** its StarRocks load of the RAD-433 columns touches the same table and insert, and its ACMG POC reads `gnomad_genomes_v3`. Proposal: RAD-388 goes first, and RAD-70 writes and reads `gnomad_joint`.
+- **Order with RAD-70:** its StarRocks load of the RAD-433 columns touches the same table and insert. Proposal: RAD-388 goes first, and RAD-70 writes and reads `gnomad_joint`. Its ACMG POC keeps working through the legacy view until then; the view does not show the columns added later.
+- **Legacy view and AC 1:** the view name keeps `v3` until the follow-up ticket. Proposal: add it to the AC 1 exceptions in the ticket.
+- **Legacy view access:** check on QA that the Ranger policies of the base database let the users who read `gnomad_joint` read the view too.
 
 ### portal (backend)
 
