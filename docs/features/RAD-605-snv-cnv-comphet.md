@@ -6,12 +6,34 @@
 - **Assigned reviewer:** TBD
 - **Status:** Draft
 - **Branch (all repos):** `feat/rad-605-snv-cnv-comphet`
-- **Acceptance criteria** (copied from the story on 2026-12-04; the story's Rules table holds P1 to X1 and T1 to T6):
+- **Acceptance criteria** (copied from the story on 2026-12-04; the rules P1 to X1 and T1 to T6 are below):
   - **AC1:** a pair is listed only if the SNV and the CNV pass every eligibility rule (P1 to X1).
   - **AC2:** the status of an eligible pair is the first matching row of the status table (T1 to T6).
   - **AC3:** in the SNV table and the CNV table of a case, each variant of a pair shows its genes, the number of partners and the status, a click lists the partners, and the user can filter the variants that have a pair (updated 2026-12-07).
   - **AC4:** a case imported again has its pairs replaced, not added.
   - **AC5:** a user without access to the tenant's cases gets 403.
+- **Rules** (copied from the story on 2026-12-07; "Plan" marks where this plan differs):
+
+  | # | Applies to | Eligibility rule (all must pass) |
+  |---|---|---|
+  | P1 | SNV | In gene G: a consequence on the MANE Select transcript of G. |
+  | P2 | CNV | Overlaps at least one coding exon of G; a partial overlap is enough. Plan: any MANE Select exon, UTR included. |
+  | C1 | CNV | CN = 1 (heterozygous deletion), or CN ≥ 3 with at least one breakpoint inside G. |
+  | C2 | CNV | Not eligible: CN = 0, or a duplication that contains all of G. |
+  | C3 | CNV | Frequency < 5 % in the non-affected patients of the cohort. |
+  | C4 | CNV | Frequency < 5 % in gnomAD-SV v4 (genomes) or gnomAD v4 exome CNV. Plan: gnomAD-SV only. |
+  | S1 | SNV | A retained coding or splice consequence, or SpliceAI > 0.2. |
+  | S2 | SNV | Frequency < 5 % in the non-affected patients of the cohort and < 5 % in gnomAD. |
+  | X1 | Pair | No pair on chromosome X for a male proband. Plan: also `unknown` sex; PAR1 and PAR2 excepted. |
+
+  | # | CNV | SNV position | Trio | Condition | Status (first match) |
+  |---|---|---|---|---|---|
+  | T1 | Deletion (CN = 1) | Inside the deletion | Any | VAF ≈ 1 | HC: phase proven |
+  | T2 | Deletion (CN = 1) | Inside the deletion | Any | VAF lower | HC_CANDIDATE: VAF to check in IGV |
+  | T3 | Any | Any | No | — | HC_CANDIDATE: no trio |
+  | T4 | Any | Any | Yes | The SNV or the CNV is de novo | HC_CANDIDATE: phase to check in IGV |
+  | T5 | Any | Any | Yes | Inherited from different parents | HC: trans proven |
+  | T6 | Any | Any | Yes | Inherited from the same parent | Not reported: cis. Plan: dropped. |
 
 ## Chosen approach
 
