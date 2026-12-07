@@ -15,7 +15,7 @@
 
 ## Chosen approach
 
-**Summary:** the ETL applies every rule and stores the pairs in a new per-tenant table, filled after the CNVs. The portal joins it to the SNV and CNV occurrences, like `comphet_of`.
+**Summary:** the ETL applies every rule and stores the pairs in a new per-tenant table, filled after the CNVs. The portal joins it to the SNV and CNV occurrences, like `comphet_of`. Every CNV frequency of the platform moves to one rule that also compares MANE exons.
 
 ### etl
 
@@ -28,12 +28,14 @@
 - **Pair insert:** in `import_part` phase 5, after the CNV occurrences, with a partition swap like the RAD-39 pairs. A re-imported SNV or CNV task replaces its pairs (AC4). The frequency rules are not applied here: the portal applies them at query time.
 - **CNV set:** the slivar set when the sequencing has one, else the DRAGEN set.
 - **Open-data refresh:** `reannotate_open_data` rebuilds the pairs at its end, since it changes their consequences and exons.
-- **Pairing (P1, P2):** the SNV's MANE Select consequence (`snv__consequence.is_mane_select`) against the CNVs of the same sequencing that hit an exon of the gene's MANE Select transcript (`gene_reference_transcript`, `ensembl_exon_by_gene`).
+- **Pairing (P1, P2):** the SNV's MANE Select consequence (`snv__consequence.is_mane_select`) against the CNVs of the same sequencing that hit an exon of the gene's MANE Select transcript (`gene_reference_transcript` with `is_mane_select`, `ensembl_exon_by_gene`). That table falls back to the canonical transcript when a gene has no MANE Select; such a gene gets no pair, as P1 already needs a MANE consequence.
 - **CNV rules (C1, C2):** `cn` and `type` of the CNV; breakpoints against `ensembl_gene` coordinates.
 - **SNV rules (S1):** `vep_impact`, `consequences` and `spliceai_ds` of the MANE consequence.
 - **Sex (X1):** `sex` of `staging_sequencing_experiment`.
 - **Phase (T1 to T6):** the SNV `ad_ratio`, and the SNV and CNV `parental_origin` (for the CNV, slivar set only).
 - **Readers:** the portal backend. Additive for the MCP.
+- **CNV frequencies (all CNVs, germline and somatic):** two CNVs match when they have the same class, at least 80 % reciprocal overlap and the same set of MANE Select exons; a CNV that hits no MANE exon matches on overlap only. One rule for the cohort frequency tables and for the gnomAD-SV match of the occurrence inserts and re-annotations, which apply the overlap rule in six places today. On QA, the overlap alone marked as common about a third of the CNV × gene units that hit MANE exons.
+  - **Readers:** the portal CNV frequency and gnomAD columns and the MCP keep their columns; their values change.
 
 ### portal (backend)
 
@@ -50,7 +52,7 @@
 
 | Module | Area | Kind of change |
 |---|---|---|
-| etl | new per-tenant pair table (migration), pair insert and copy, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note | new / modified |
+| etl | new per-tenant pair table (migration), pair insert and copy, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note; germline and somatic CNV frequency inserts, gnomAD-SV match of the CNV occurrence inserts and re-annotations | new / modified |
 | portal (backend) | germline SNV and CNV occurrence fields and query builders, OpenAPI, TS and Python clients, test DDL and fixtures, local docker DDL | new / modified |
 | portal (frontend) | germline SNV and CNV table settings, a new cell, facet config, EN/FR translations | new / modified |
 
@@ -63,12 +65,14 @@
 | 3 | Labels | portal (frontend) | EN/FR: column, facet, `HC`, `HC_CANDIDATE` and the status reasons, validated by the geneticists | — | yes |
 | 4 | UX | portal (frontend) | How the cell shows several partners and the status in both tables, mockup validated | — | yes |
 | 5 | Pairs column, facet and click | portal (frontend) | Column and cell in both tables, boolean facet, click opens a new query with the gene and partner pills | Tasks 2, 3, 4 | yes once 2 is deployed |
+| 6 | One CNV matching rule | etl | Same class, 80 % overlap and same MANE exon set in the germline and somatic frequency inserts and gnomAD-SV matches, tests, upgrade note | — | yes (values change, no schema change) |
 
 ## Merge and rollout order
 
 1. etl: task 1. Before the deploy, create the pair table in every `<tenant>_tenant` database. An import creates per-tenant tables only for the tenants it loads, so without the migration the pair insert fails, and the portal fails on the tenants with no new import.
 2. portal backend: task 2, after step 1 in each environment. Otherwise the routes fail on a missing table.
 3. portal frontend: tasks 3 and 4, then 5.
+4. etl: task 6, in any order with the others. After the deploy, run `reannotate_open_data` once with a forced re-annotation: the gnomAD-SV columns of loaded CNVs change only then. The cohort frequencies of a tenant use the new rule from its next import.
 
 No feature flag. No backfill: loaded cases get pairs when they are imported again.
 
@@ -78,6 +82,7 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 
 - **AC1, AC2:** StarRocks integration tests with fixture SNVs and CNVs, one per rule: each eligibility rule rejects one pair; each status row (T1 to T6) gives its status; a male on chrX gives no pair.
 - **AC4:** re-import of the SNV task, then of the CNV task, replaces their pairs; a sequencing with the DRAGEN and the slivar sets gives each pair once.
+- **CNV frequencies (task 6):** two CNVs with 80 % overlap but different MANE exons count apart, the same exons count together, a CNV with no MANE exon matches on overlap only; the same cases for gnomAD-SV.
 - **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries, kept in sync with the portal facets and labels.
 
 ### portal (backend)
@@ -87,7 +92,7 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 
 ### portal (frontend)
 
-- **AC3:** Vitest on the cell (several partners, both statuses, empty) and on the click. Cypress: one new spec on the SNV and CNV tabs of a seeded trio.
+- **AC3:** Vitest on the cell (several partners, both statuses, empty) and on the click. Cypress: one new spec on the SNV and CNV tabs of a seeded trio. The Cypress specs that check CNV frequency values on QA may need new values after task 6.
 
 ### QA (manual)
 
@@ -106,7 +111,7 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 
 ### all
 
-- SNV × SNV pairs (RAD-39), CNV × CNV pairs, somatic cases.
+- SNV × SNV pairs (RAD-39), CNV × CNV pairs, somatic pairs (somatic CNV frequencies follow task 6).
 - ACMG/ClinGen classification of the CNV.
 - Kinship check (KING, peddy) and IGV confirmation of de novo calls.
 - No change to the Nextflow pipelines.
@@ -130,13 +135,16 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 ### story / product
 
 - **Reviewer:** TBD.
-- **VAF limit of T1 / T2:** which `ad_ratio` counts as "≈ 1"?
+- **VAF limit of T1 / T2:** which `ad_ratio` counts as "≈ 1"? No published limit was found; a false HC costs more than a missed one, so doubtful cases go to T2.
+  - **Rule:** an `ad_ratio` limit, `zygosity = HOM`, or both. Proposal: both, with a limit of 0.9. Not verified: DRAGEN genotypes as diploid, so a SNV in a deletion is probably called `HOM`; check on a QA case.
+  - **Minimum depth:** in a deletion the depth is halved, and below about 15 reads a limit misclassifies up to 11 % of SNVs. Proposal: `ad_total` ≥ 15, else T2.
+  - **No value:** `ad_ratio` NULL or `zygosity` `UNK`. Proposal: T2.
+  - **Homozygous SNV with a false deletion:** its VAF is also about 1. Should T1 also need a minimum CNV quality, or, in a trio, the parents' genotypes?
 - **Retained SNV consequences (S1):** a VEP impact (`HIGH`, `MODERATE`) or a list of consequences?
 - **Uncertain origins:** status for `AMBIGUOUS`, `POSSIBLE_*`, `UNKNOWN`, `BOTH`.
-- **UTR exons (P2):** the MANE Select exons include the UTR exons, so a CNV that hits only a UTR exon counts. Confirm, since the story says coding exon.
+- **UTR exons (P2):** the MANE Select exons include the UTR exons, so a CNV that hits only a UTR exon counts. Confirm, since the story says coding exon. If not, `ensembl_exon_by_gene` has `ensembl_phase` and `ensembl_end_phase` (both -1 for a non-coding exon, per the [Ensembl glossary](https://www.ensembl.org/info/website/glossary.html)), with no new data; not verified that these phases are those of the MANE transcript.
 - **Cis pairs (T6):** store them with a third status for QA and audit, or drop them?
 - **chrX for males:** keep PAR1 and PAR2 as autosomes? Not verified: how DRAGEN calls PAR in males.
-- **CNV frequency grouping (Q2):** the cohort and gnomAD-SV frequencies group CNVs by 80 % reciprocal overlap, whatever exons they hit. Proposal: keep it, and confirm with the geneticists.
 - **gnomAD:** the SNV column is `gnomad_v3_af`, filled from the `gnomad_joint_v1` contract table; which gnomAD release it holds is not verified here. No exome CNV source exists for WXS.
 - **"Non atteints":** the ETL counts patients whose own case marks them `non_affected` (default `affected`). Confirm this meaning.
 
