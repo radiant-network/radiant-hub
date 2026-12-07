@@ -49,7 +49,7 @@
     | 3 | 1042 | 2001 | 7514092837461 | 2005 | 88123 | CFTR | HC | T1 |
   - **Layout:** partitioned by `part`, sort key starting with `part`, `seq_id`, distributed by `locus_id` in the SNV colocation group, like `germline__snv__comphet`. The SNV and the CNV routes both read one part and one sequencing through the [prefix index](https://docs.starrocks.io/docs/table_design/indexes/Prefix_index_sort_key/); the join to the SNV occurrences stays local, and the one to the CNV occurrences moves only that run's pairs.
 - **Pair rebuild:** in `import_part` phase 5, after the SNV and CNV frequencies, the whole tenant's pairs are rebuilt, like the CNV frequency table. So a re-import replaces its pairs (AC4), and a pair appears or disappears when an import moves a frequency across 5 %.
-- **Frequencies (C3, C4, S2):** the `*_not_affected` cohort columns of the proband's experimental strategy (WGS or WXS), which count the patients whose own case marks them `non_affected`; `gnomad_v3_af` for SNVs, `gnomad_af` for CNVs.
+- **Frequencies (C3, C4, S2):** the `*_not_affected` cohort columns of the proband's experimental strategy (WGS or WXS), which count the patients whose own case marks them `non_affected`; `gnomad_af` for SNVs and CNVs (the SNV column is today `gnomad_v3_af`, to be renamed).
 - **CNV set:** the slivar set when the sequencing has one, else the DRAGEN set. A CNV with no copy number (`cn` NULL) gets no pair (C1, C2). Breakpoints use the called coordinates (C1).
 - **Open-data refresh:** `reannotate_open_data` rebuilds the pairs at its end, since it changes their consequences and exons.
 - **Pairing (P1, P2):** the SNV's MANE Select consequence (`snv__consequence.is_mane_select`) against the CNVs of the same sequencing that hit an exon of the gene's MANE Select transcript (`gene_reference_transcript` with `is_mane_select`, `ensembl_exon_by_gene`). That table falls back to the canonical transcript when a gene has no MANE Select; such a gene gets no pair, as P1 already needs a MANE consequence. UTR exons count.
@@ -102,15 +102,15 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### etl
 
-- **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule and per status row.
-- **AC1 (frequencies):** an import of another part removes a pair, and a later one brings it back.
-- **AC4:** a re-imported SNV or CNV task replaces its pairs; the DRAGEN and slivar sets of one sequencing give each pair once.
-- **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries.
+- **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule and per status row, including the CNV set rule (slivar, else DRAGEN).
+- **AC1 (frequencies):** an import that moves a frequency across 5 % adds or removes a pair.
+- **AC4:** a re-imported SNV or CNV task replaces its pairs, with no duplicates.
+- **Data QA:** both sides of each pair exist in the occurrences of the same sequencing; `status` and `status_rule` hold known values.
 
 ### portal (backend)
 
 - **AC3:** integration tests on the SNV and CNV routes: the boolean, the genes with their counts and status, and the partner filter.
-- **AC5:** the routes answer 403 to a user without the tenant grant.
+- **AC5:** the existing access test of the occurrence routes covers it: the routes do not change.
 
 ### portal (frontend)
 
@@ -118,8 +118,8 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### QA (manual)
 
-- **AC1, AC2:** one trio and one solo case on QA with a known deletion, checked by a geneticist in IGV.
-- **T1 and X1:** on the same cases, check that DRAGEN calls a SNV inside a deletion `HOM`, and a male SNV in PAR as diploid. Not verified so far.
+- **AC1, AC2:** one trio and one solo case with a known deletion, checked by a geneticist in IGV.
+- **T1, X1:** on the same cases, check that DRAGEN calls a SNV inside a deletion `HOM`, and a male SNV in PAR diploid. The plan relies on both.
 
 ## Risks and coverage
 
