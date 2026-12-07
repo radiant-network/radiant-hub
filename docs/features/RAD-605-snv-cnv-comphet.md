@@ -15,7 +15,7 @@
 
 ## Chosen approach
 
-**Summary:** the ETL applies every rule, frequencies included, and stores only the eligible pairs in a new per-tenant table, rebuilt at each import. The portal joins it to the SNV and CNV occurrences, like `comphet_of`, with no rule logic. Every CNV frequency of the platform moves to one rule that also compares MANE exons.
+**Summary:** the ETL applies every rule and rebuilds the eligible pairs in a new per-tenant table at each import; the portal shows them like the RAD-39 compound hets; every CNV frequency of the platform also compares MANE exons.
 
 ### etl
 
@@ -29,12 +29,9 @@
 - **CNV set:** the slivar set when the sequencing has one, else the DRAGEN set.
 - **Open-data refresh:** `reannotate_open_data` rebuilds the pairs at its end, since it changes their consequences and exons.
 - **Pairing (P1, P2):** the SNV's MANE Select consequence (`snv__consequence.is_mane_select`) against the CNVs of the same sequencing that hit an exon of the gene's MANE Select transcript (`gene_reference_transcript` with `is_mane_select`, `ensembl_exon_by_gene`). That table falls back to the canonical transcript when a gene has no MANE Select; such a gene gets no pair, as P1 already needs a MANE consequence.
-- **CNV rules (C1, C2):** `cn` and `type` of the CNV; breakpoints against `ensembl_gene` coordinates.
-- **SNV rules (S1):** `vep_impact`, `consequences` and `spliceai_ds` of the MANE consequence.
-- **Sex (X1):** `sex` of `staging_sequencing_experiment`.
-- **Phase (T1 to T6):** the SNV `ad_ratio`, and the SNV and CNV `parental_origin` (for the CNV, slivar set only).
+- **Trio (T3 to T6):** not decided yet (see open questions). The CNV parental origin exists only on the slivar set.
 - **Readers:** the portal backend. Additive for the MCP.
-- **CNV frequencies (all CNVs, germline and somatic):** two CNVs match when they have the same class, at least 80 % reciprocal overlap and the same set of MANE Select exons; a CNV that hits no MANE exon matches on overlap only. One rule for the cohort frequency tables and for the gnomAD-SV match of the occurrence inserts and re-annotations, which apply the overlap rule in six places today. On QA, the overlap alone marked as common about a third of the CNV × gene units that hit MANE exons.
+- **CNV frequencies (all CNVs, germline and somatic):** two CNVs match when they have the same class, at least 80 % reciprocal overlap and the same set of MANE Select exons; a CNV that hits no MANE exon matches on overlap only. One rule for the cohort frequency tables and the gnomAD-SV match. On QA, the overlap alone marked as common about a third of the CNV × gene units that hit MANE exons.
   - **Readers:** the portal CNV frequency and gnomAD columns and the MCP keep their columns; their values change.
 
 ### portal (backend)
@@ -68,31 +65,32 @@
 
 ## Merge and rollout order
 
-1. etl: task 1. Before the deploy, create the pair table in every `<tenant>_tenant` database. An import creates per-tenant tables only for the tenants it loads, so without the migration the pair insert fails, and the portal fails on the tenants with no new import.
+1. etl: task 1. Before the deploy, create the pair table in every `<tenant>_tenant` database. Otherwise the pair rebuild fails, and the portal fails on the tenants with no new import.
 2. portal backend: task 2, after step 1 in each environment. Otherwise the routes fail on a missing table.
-3. portal frontend: tasks 3 and 4, then 5.
-4. etl: task 6, in any order with the others. After the deploy, run `reannotate_open_data` once with a forced re-annotation: the gnomAD-SV columns of loaded CNVs change only then. The cohort frequencies of a tenant use the new rule from its next import.
+3. portal frontend: task 5 with the labels of task 3, after step 2. Otherwise the tables ask for fields the API does not have.
+4. etl: task 6, in any order. After the deploy, run `reannotate_open_data` once, forced. Otherwise loaded CNVs keep their old gnomAD-SV frequency; the cohort frequencies follow at each tenant's next import.
 
-No feature flag. No backfill: the first import of a tenant after step 1 builds the pairs of all its loaded cases.
+No feature flag. No backfill: each tenant gets the pairs of all its loaded cases at its next import, or at once with the forced run of step 4.
 
 ## Test strategy
 
 ### etl
 
-- **AC1, AC2:** StarRocks integration tests with fixture SNVs and CNVs, one per rule: each eligibility rule rejects one pair; each status row (T1 to T6) gives its status; a male on chrX gives no pair.
-- **AC1 (frequencies):** a pair disappears when an import of another part makes its CNV common, and comes back when a later import makes it rare.
-- **AC4:** re-import of the SNV task, then of the CNV task, replaces their pairs; a sequencing with the DRAGEN and the slivar sets gives each pair once.
-- **CNV frequencies (task 6):** two CNVs with 80 % overlap but different MANE exons count apart, the same exons count together, a CNV with no MANE exon matches on overlap only; the same cases for gnomAD-SV.
-- **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries, kept in sync with the portal facets and labels.
+- **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule and per status row.
+- **AC1 (frequencies):** an import of another part removes a pair, and a later one brings it back.
+- **AC4:** a re-imported SNV or CNV task replaces its pairs; the DRAGEN and slivar sets of one sequencing give each pair once.
+- **Task 6:** integration tests on the matching rule, for the cohort frequencies and the gnomAD-SV match.
+- **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries.
 
 ### portal (backend)
 
-- **AC1, AC3:** integration tests: the partner filter returns exactly the partners; the boolean facet counts.
+- **AC3:** integration tests on the SNV and CNV routes: the boolean, the partners and the partner filter.
 - **AC5:** the routes answer 403 to a user without the tenant grant.
 
 ### portal (frontend)
 
-- **AC3:** Vitest on the cell (several partners, both statuses, empty) and on the click. Cypress: one new spec on the SNV and CNV tabs of a seeded trio. The Cypress specs that check CNV frequency values on QA may need new values after task 6.
+- **AC3:** Vitest on the cell and the click; one new Cypress spec on the SNV and CNV tabs of a seeded trio.
+- **Task 6:** the Cypress specs that check CNV frequency values on QA may need new values.
 
 ### QA (manual)
 
@@ -103,9 +101,9 @@ No feature flag. No backfill: the first import of a tenant after step 1 builds t
 | Risk (from the story) | How it is covered |
 |---|---|
 | Patient or identifying data | Same tenant access check as the occurrence routes; StarRocks reads run as the user. |
-| Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | Fixtures pin the MANE exon and breakpoint edges. |
-| Clinical rules: a false HC | Each pair stores the rule that set its status; HC only from T1 and T5; the QA case is checked by a geneticist. |
-| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and after each open-data re-annotation, so they follow the current frequencies; the stored rule explains the status. |
+| Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | One MANE exon source for the pairs and the CNV frequencies; fixtures pin the exon and breakpoint edges. |
+| Clinical rules: a false HC | HC only from T1 and T5; the doubtful T1 cases (low depth, no VAF, SNV near a breakpoint) go to T2, per the open questions; a geneticist checks the QA cases. |
+| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and re-annotation; the stored rule is shown as the status reason. Task 6 changes every CNV frequency once; its upgrade note says so. |
 
 ## Frozen scope
 
@@ -115,7 +113,7 @@ No feature flag. No backfill: the first import of a tenant after step 1 builds t
 - ACMG/ClinGen classification of the CNV.
 - Kinship check (KING, peddy) and IGV confirmation of de novo calls.
 - No change to the Nextflow pipelines.
-- No change to the MCP prompt.
+- The MCP does not describe the pair table: no change to its schema catalog or agent prompts. A separate ticket can add it.
 
 ### etl
 
@@ -126,8 +124,8 @@ No feature flag. No backfill: the first import of a tenant after step 1 builds t
 ### etl
 
 - **Cohort columns for C3 and S2:** the frequency tables split WGS and WXS. Proposal: use the `*_not_affected` columns of the proband's experimental strategy.
-- **Cost of the tenant rebuild:** each import rebuilds every pair of the tenant. The frequency and consequence rules are applied first, so few SNVs and CNVs reach the pairing. Proposal: measure on the largest QA tenant; if too slow, rebuild only the imported part and the parts whose pairs cross 5 %.
-- **Trio with the DRAGEN CNV set only:** that set has no `parental_origin`. Proposal: treat it as no trio (T3).
+- **Cost of the tenant rebuild:** each import rebuilds every pair of the tenant. Proposal: measure on the largest QA tenant; if too slow, rebuild only the imported part and the parts whose pairs cross 5 %.
+- **No copy number (C1, C2):** `cn` can be NULL. Proposal: no pair.
 
 ### portal (backend)
 
@@ -135,19 +133,21 @@ No feature flag. No backfill: the first import of a tenant after step 1 builds t
 
 ### story / product
 
-- **Reviewer:** TBD.
 - **VAF limit of T1 / T2:** which `ad_ratio` counts as "≈ 1"? No published limit was found; a false HC costs more than a missed one, so doubtful cases go to T2.
   - **Rule:** an `ad_ratio` limit, `zygosity = HOM`, or both. Proposal: both, with a limit of 0.9. Not verified: DRAGEN genotypes as diploid, so a SNV in a deletion is probably called `HOM`; check on a QA case.
   - **Minimum depth:** in a deletion the depth is halved, and below about 15 reads a limit misclassifies up to 11 % of SNVs. Proposal: `ad_total` ≥ 15, else T2.
   - **No value:** `ad_ratio` NULL or `zygosity` `UNK`. Proposal: T2.
   - **Homozygous SNV with a false deletion:** its VAF is also about 1. Should T1 also need a minimum CNV quality, or, in a trio, the parents' genotypes?
-- **Retained SNV consequences (S1):** a VEP impact (`HIGH`, `MODERATE`) or a list of consequences?
-- **Uncertain origins:** status for `AMBIGUOUS`, `POSSIBLE_*`, `UNKNOWN`, `BOTH`.
+- **CNV breakpoints (C1, T1):** read-depth breakpoints are imprecise, and the occurrence has their confidence intervals (`cipos`, `ciend`). Proposal: C1 uses the called coordinates; for T1, a SNV inside the confidence interval of a deletion breakpoint goes to T2.
+- **Retained SNV consequences (S1):** a VEP impact or a list of consequences? Proposal: `HIGH` or `MODERATE` impact, or SpliceAI > 0.2.
+- **Trio (T3 to T6):** proposal: a pair is in a trio when both its SNV and its CNV have a parental origin, so a trio with the DRAGEN CNV set only is no trio (T3). The other reading is "mother and father sequenced", from the case's family.
+- **Uncertain origins:** status for `AMBIGUOUS`, `POSSIBLE_*`, `UNKNOWN`, `BOTH`. Proposal: HC_CANDIDATE, phase to check in IGV, never HC.
+- **Cis pairs (T6):** store them with a third status for QA and audit, or drop them? Proposal: drop them, since the table keeps only relevant pairs.
 - **UTR exons (P2):** the MANE Select exons include the UTR exons, so a CNV that hits only a UTR exon counts. Confirm, since the story says coding exon. If not, `ensembl_exon_by_gene` has `ensembl_phase` and `ensembl_end_phase` (both -1 for a non-coding exon, per the [Ensembl glossary](https://www.ensembl.org/info/website/glossary.html)), with no new data; not verified that these phases are those of the MANE transcript.
-- **Cis pairs (T6):** store them with a third status for QA and audit, or drop them?
-- **chrX for males:** keep PAR1 and PAR2 as autosomes? Not verified: how DRAGEN calls PAR in males.
-- **gnomAD:** the SNV column is `gnomad_v3_af`, filled from the `gnomad_joint_v1` contract table; which gnomAD release it holds is not verified here. No exome CNV source exists for WXS.
-- **"Non atteints":** the ETL counts patients whose own case marks them `non_affected` (default `affected`). Confirm this meaning.
+- **Unknown sex (X1):** a proband with `unknown` sex. Proposal: no chrX pairs, as for a male, since a false HC costs more than a missed pair.
+- **chrX for males:** keep PAR1 and PAR2 as autosomes, since a male has two copies there? Proposal: yes. Not verified: how DRAGEN calls PAR in males.
+- **gnomAD release for SNVs:** the SNV column is `gnomad_v3_af`, filled from the `gnomad_joint_v1` contract table; which gnomAD release it holds is not verified. Proposal: keep it.
+- **"Non atteints":** the ETL counts patients whose own case marks them `non_affected` (default `affected`). Proposal: keep this meaning; confirm.
 
 ## Approval
 
