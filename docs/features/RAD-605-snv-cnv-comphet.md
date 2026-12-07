@@ -25,6 +25,7 @@
     | part | seq_id | snv_task_id | locus_id | cnv_task_id | cnv_id | symbol | status | status_rule |
     |---|---|---|---|---|---|---|---|---|
     | 3 | 1042 | 2001 | 7514092837461 | 2005 | 88123 | CFTR | HC | T1 |
+  - **Layout:** partitioned by `part`, sort key starting with `part`, `seq_id`, distributed by `locus_id` in the SNV colocation group, like `germline__snv__comphet`. The SNV and the CNV routes both read one part and one sequencing through the [prefix index](https://docs.starrocks.io/docs/table_design/indexes/Prefix_index_sort_key/); the join to the SNV occurrences stays local, and the one to the CNV occurrences moves only that run's pairs.
 - **Pair rebuild:** in `import_part` phase 5, after the SNV and CNV frequencies, the whole tenant's pairs are rebuilt, like the CNV frequency table. So a re-import replaces its pairs (AC4), and a pair appears or disappears when an import moves a frequency across 5 %.
 - **CNV set:** the slivar set when the sequencing has one, else the DRAGEN set.
 - **Open-data refresh:** `reannotate_open_data` rebuilds the pairs at its end, since it changes their consequences and exons.
@@ -36,13 +37,13 @@
 
 ### portal (backend)
 
-- **Fields:** on the germline SNV and CNV occurrence routes, a boolean, the partners list and a partner filter, from a join to the pair table only when the query uses them, like `comphet_of`. A partner is the other side of the pair: the CNVs of a SNV on the SNV routes, the SNVs of a CNV on the CNV routes.
+- **Fields:** on the germline SNV and CNV occurrence routes, a boolean, the genes with a pair (`{symbol, nb, status}`: partner count and best status, like `comphet_genes`) and a partner filter (like `comphet_of`), from a join to the pair table only when the query uses them. A partner is the other side of the pair: the CNVs of a SNV on the SNV routes, the SNVs of a CNV on the CNV routes. The row lists genes, not partners, so a large deletion stays short.
 - **Access (AC5):** unchanged: tenant access check and `can_search_case`.
 - **Contract:** additive. Clients regenerated.
 
 ### portal (frontend)
 
-- **Display:** in the SNV and CNV tables of a case, a column, a facet and a click like the RAD-39 compound het cell.
+- **Display:** in the SNV and CNV tables of a case, a column with the genes, a facet, and a click that lists the partners with the partner filter, like the RAD-39 compound het cell.
 
 ## Modules impacted
 
@@ -59,7 +60,7 @@
 | 1 | Build the SNV × CNV pairs and their status | etl | Migration (pair table), pair rebuild, rules P1 to X1 and T1 to T6, in `import_part` and `reannotate_open_data`, data QA, unit and integration tests, upgrade note | VAF limit, S1 consequences, uncertain origins, cis pairs, cohort columns | yes (new table, no reader) |
 | 2 | Expose the pairs | portal (backend) | Fields and partner filter on SNV and CNV routes, OpenAPI, clients, test DDL and fixtures, tests | Task 1 | yes (additive) |
 | 3 | Labels | portal (frontend) | EN/FR: column, facet, `HC`, `HC_CANDIDATE` and the status reasons, validated by the geneticists | — | yes |
-| 4 | UX | portal (frontend) | How the cell shows several partners and the status in both tables, mockup validated | — | yes |
+| 4 | UX | portal (frontend) | How the cell shows the genes, partner counts and status in both tables, mockup validated | — | yes |
 | 5 | Pairs column, facet and click | portal (frontend) | Column and cell in both tables, boolean facet, click opens a new query with the gene and partner pills | Tasks 2, 3, 4 | yes once 2 is deployed |
 | 6 | One CNV matching rule | etl | Same class, 80 % overlap and same MANE exon set in the germline and somatic frequency inserts and gnomAD-SV matches, tests, upgrade note | — | yes (values change, no schema change) |
 
@@ -84,7 +85,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### portal (backend)
 
-- **AC3:** integration tests on the SNV and CNV routes: the boolean, the partners and the partner filter.
+- **AC3:** integration tests on the SNV and CNV routes: the boolean, the genes with their counts and status, and the partner filter.
 - **AC5:** the routes answer 403 to a user without the tenant grant.
 
 ### portal (frontend)
@@ -129,6 +130,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### portal (backend)
 
+- **AC3 wording:** the row shows the genes, partner counts and status; the partners themselves come with a click. Proposal: align the story's AC with that.
 - **AC5 wording:** access to occurrences is checked per tenant, not per case. Proposal: align the story's AC with that.
 
 ### story / product
