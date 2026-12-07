@@ -37,7 +37,7 @@
 
 ## Chosen approach
 
-**Summary:** the ETL applies every rule and rebuilds the eligible pairs in a new per-tenant table at each import; the portal shows them like the RAD-39 compound hets.
+**Summary:** the ETL applies every rule and rebuilds the eligible pairs in a new per-tenant table at each import; the portal API exposes them on the occurrence routes, like the RAD-39 compound hets.
 
 ### etl
 
@@ -68,17 +68,12 @@
 - **Access (AC5):** unchanged: tenant access check and `can_search_case`.
 - **Contract:** additive. Clients regenerated.
 
-### portal (frontend)
-
-- **Display:** in the SNV and CNV tables of a case, a column with the genes, a facet, and a click that lists the partners with the partner filter, like the RAD-39 compound het cell.
-
 ## Modules impacted
 
 | Module | Area | Kind of change |
 |---|---|---|
 | etl | new per-tenant pair table (migration), pair rebuild, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note | new / modified |
 | portal (backend) | germline SNV and CNV occurrence fields and query builders, OpenAPI, TS and Python clients, test DDL and fixtures, local docker DDL | new / modified |
-| portal (frontend) | germline SNV and CNV table settings, a new cell, facet config, EN/FR translations | new / modified |
 
 ## Tasks
 
@@ -86,15 +81,11 @@
 |---|---|---|---|---|---|
 | 1 | Build the SNV × CNV pairs and their status | etl | Migration (pair table), pair rebuild, rules P1 to X1 and T1 to T6, in `import_part` and `reannotate_open_data`, data QA, unit and integration tests, upgrade note | T1 safeguard question | yes (new table, no reader) |
 | 2 | Expose the pairs | portal (backend) | Fields and partner filter on SNV and CNV routes, OpenAPI, clients, test DDL and fixtures, tests | Task 1 | yes (additive) |
-| 3 | Labels | portal (frontend) | EN/FR: column, facet, `HC`, `HC_CANDIDATE` and the status reasons, validated by the geneticists | — | yes |
-| 4 | UX | portal (frontend) | How the cell shows the genes, partner counts and status in both tables, mockup validated | — | yes |
-| 5 | Pairs column, facet and click | portal (frontend) | Column and cell in both tables, boolean facet, click opens a new query with the gene and partner pills | Tasks 2, 3, 4 | yes once 2 is deployed |
 
 ## Merge and rollout order
 
 1. etl: task 1. Before the deploy, create the pair table in every `<tenant>_tenant` database. Otherwise the pair rebuild fails, and the portal fails on the tenants with no new import.
 2. portal backend: task 2, after step 1 in each environment. Otherwise the routes fail on a missing table.
-3. portal frontend: task 5 with the labels of task 3, after step 2. Otherwise the tables ask for fields the API does not have.
 
 No feature flag. No backfill: each tenant gets the pairs of all its loaded cases at its next import.
 
@@ -109,12 +100,8 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### portal (backend)
 
-- **AC3:** integration tests on the SNV and CNV routes: the boolean, the genes with their counts and status, and the partner filter.
+- **AC3 (API part):** integration tests on the SNV and CNV routes: the boolean, the genes with their counts and status, and the partner filter.
 - **AC5:** the existing access test of the occurrence routes covers it: the routes do not change.
-
-### portal (frontend)
-
-- **AC3:** Vitest on the cell and the click; one new Cypress spec on the SNV and CNV tabs of a seeded trio.
 
 ### QA (manual)
 
@@ -128,7 +115,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 | Patient or identifying data | Same tenant access check as the occurrence routes; StarRocks reads run as the user. |
 | Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | One MANE exon source for all pairs; fixtures pin the exon and breakpoint edges. |
 | Clinical rules: a false HC | HC only from T1 and T5; the doubtful T1 cases (low depth, no VAF, SNV near a breakpoint) go to T2; a geneticist checks the QA cases. |
-| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and re-annotation; the stored rule is shown as the status reason. |
+| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and re-annotation; the stored rule gives the reason of each status. |
 
 ## Frozen scope
 
@@ -138,6 +125,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 - ACMG/ClinGen classification of the CNV.
 - Kinship check (KING, peddy) and IGV confirmation of de novo calls.
 - No change to the Nextflow pipelines.
+- The display of the pairs in the portal (UX, labels, column, facet, partner list): another story, once the UX is defined. This plan covers the API part of AC3 only.
 - The MCP does not describe the pair table: no change to its schema catalog or agent prompts. A separate ticket can add it.
 
 ### etl
