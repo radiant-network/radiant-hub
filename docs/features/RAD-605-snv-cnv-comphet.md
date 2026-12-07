@@ -15,17 +15,17 @@
 
 ## Chosen approach
 
-**Summary:** the ETL applies every rule and stores the pairs in a new per-tenant table, filled after the CNVs. The portal joins it to the SNV and CNV occurrences, like `comphet_of`. Every CNV frequency of the platform moves to one rule that also compares MANE exons.
+**Summary:** the ETL applies every rule, frequencies included, and stores only the eligible pairs in a new per-tenant table, rebuilt at each import. The portal joins it to the SNV and CNV occurrences, like `comphet_of`, with no rule logic. Every CNV frequency of the platform moves to one rule that also compares MANE exons.
 
 ### etl
 
-- **New table:** `germline__snv_cnv__comphet` (name to confirm), per tenant, one row per SNV × CNV × gene of a proband sequencing, with the status and its rule.
+- **New table:** `germline__snv_cnv__comphet` (name to confirm), per tenant, one row per eligible SNV × CNV × gene of a proband sequencing (rules P1 to X1), with the status and its rule.
   - **Example row** (synthetic values, column names to confirm): a SNV inside a heterozygous deletion, with a VAF of about 1.
 
     | part | seq_id | snv_task_id | locus_id | cnv_task_id | cnv_id | symbol | status | status_rule |
     |---|---|---|---|---|---|---|---|---|
     | 3 | 1042 | 2001 | 7514092837461 | 2005 | 88123 | CFTR | HC | T1 |
-- **Pair insert:** in `import_part` phase 5, after the CNV occurrences, with a partition swap like the RAD-39 pairs. A re-imported SNV or CNV task replaces its pairs (AC4). The frequency rules are not applied here: the portal applies them at query time.
+- **Pair rebuild:** in `import_part` phase 5, after the SNV and CNV frequencies, the whole tenant's pairs are rebuilt, like the CNV frequency table. So a re-import replaces its pairs (AC4), and a pair appears or disappears when an import moves a frequency across 5 %.
 - **CNV set:** the slivar set when the sequencing has one, else the DRAGEN set.
 - **Open-data refresh:** `reannotate_open_data` rebuilds the pairs at its end, since it changes their consequences and exons.
 - **Pairing (P1, P2):** the SNV's MANE Select consequence (`snv__consequence.is_mane_select`) against the CNVs of the same sequencing that hit an exon of the gene's MANE Select transcript (`gene_reference_transcript` with `is_mane_select`, `ensembl_exon_by_gene`). That table falls back to the canonical transcript when a gene has no MANE Select; such a gene gets no pair, as P1 already needs a MANE consequence.
@@ -40,7 +40,6 @@
 ### portal (backend)
 
 - **Fields:** on the germline SNV and CNV occurrence routes, a boolean, the partners list and a partner filter, from a join to the pair table only when the query uses them, like `comphet_of`. A partner is the other side of the pair: the CNVs of a SNV on the SNV routes, the SNVs of a CNV on the CNV routes.
-- **Frequencies (C3, C4, S2):** the same join reads the current cohort and gnomAD frequencies of both sides, and keeps a pair when each one is below 5 % or absent.
 - **Access (AC5):** unchanged: tenant access check and `can_search_case`.
 - **Contract:** additive. Clients regenerated.
 
@@ -52,7 +51,7 @@
 
 | Module | Area | Kind of change |
 |---|---|---|
-| etl | new per-tenant pair table (migration), pair insert and copy, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note; germline and somatic CNV frequency inserts, gnomAD-SV match of the CNV occurrence inserts and re-annotations | new / modified |
+| etl | new per-tenant pair table (migration), pair rebuild, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note; germline and somatic CNV frequency inserts, gnomAD-SV match of the CNV occurrence inserts and re-annotations | new / modified |
 | portal (backend) | germline SNV and CNV occurrence fields and query builders, OpenAPI, TS and Python clients, test DDL and fixtures, local docker DDL | new / modified |
 | portal (frontend) | germline SNV and CNV table settings, a new cell, facet config, EN/FR translations | new / modified |
 
@@ -60,8 +59,8 @@
 
 | # | Task | Component | Content | Depends on | Shippable alone? |
 |---|---|---|---|---|---|
-| 1 | Build the SNV × CNV pairs and their status | etl | Migration (pair table), pair insert and copy, rules P1 to X1 and T1 to T6, in `import_part` and `reannotate_open_data`, data QA, unit and integration tests, upgrade note | VAF limit, S1 consequences, uncertain origins, cis pairs | yes (new table, no reader) |
-| 2 | Expose the pairs | portal (backend) | Fields and partner filter on SNV and CNV routes, OpenAPI, clients, test DDL and fixtures, tests | Task 1, cohort columns | yes (additive) |
+| 1 | Build the SNV × CNV pairs and their status | etl | Migration (pair table), pair rebuild, rules P1 to X1 and T1 to T6, in `import_part` and `reannotate_open_data`, data QA, unit and integration tests, upgrade note | VAF limit, S1 consequences, uncertain origins, cis pairs, cohort columns | yes (new table, no reader) |
+| 2 | Expose the pairs | portal (backend) | Fields and partner filter on SNV and CNV routes, OpenAPI, clients, test DDL and fixtures, tests | Task 1 | yes (additive) |
 | 3 | Labels | portal (frontend) | EN/FR: column, facet, `HC`, `HC_CANDIDATE` and the status reasons, validated by the geneticists | — | yes |
 | 4 | UX | portal (frontend) | How the cell shows several partners and the status in both tables, mockup validated | — | yes |
 | 5 | Pairs column, facet and click | portal (frontend) | Column and cell in both tables, boolean facet, click opens a new query with the gene and partner pills | Tasks 2, 3, 4 | yes once 2 is deployed |
@@ -74,20 +73,21 @@
 3. portal frontend: tasks 3 and 4, then 5.
 4. etl: task 6, in any order with the others. After the deploy, run `reannotate_open_data` once with a forced re-annotation: the gnomAD-SV columns of loaded CNVs change only then. The cohort frequencies of a tenant use the new rule from its next import.
 
-No feature flag. No backfill: loaded cases get pairs when they are imported again.
+No feature flag. No backfill: the first import of a tenant after step 1 builds the pairs of all its loaded cases.
 
 ## Test strategy
 
 ### etl
 
 - **AC1, AC2:** StarRocks integration tests with fixture SNVs and CNVs, one per rule: each eligibility rule rejects one pair; each status row (T1 to T6) gives its status; a male on chrX gives no pair.
+- **AC1 (frequencies):** a pair disappears when an import of another part makes its CNV common, and comes back when a later import makes it rare.
 - **AC4:** re-import of the SNV task, then of the CNV task, replaces their pairs; a sequencing with the DRAGEN and the slivar sets gives each pair once.
 - **CNV frequencies (task 6):** two CNVs with 80 % overlap but different MANE exons count apart, the same exons count together, a CNV with no MANE exon matches on overlap only; the same cases for gnomAD-SV.
 - **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries, kept in sync with the portal facets and labels.
 
 ### portal (backend)
 
-- **AC1, AC3:** integration tests: the partner filter returns exactly the partners; the boolean facet counts; a pair is hidden when one of its four frequencies is at or above 5 %, and shown again when it goes below.
+- **AC1, AC3:** integration tests: the partner filter returns exactly the partners; the boolean facet counts.
 - **AC5:** the routes answer 403 to a user without the tenant grant.
 
 ### portal (frontend)
@@ -105,7 +105,7 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 | Patient or identifying data | Same tenant access check as the occurrence routes; StarRocks reads run as the user. |
 | Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | Fixtures pin the MANE exon and breakpoint edges. |
 | Clinical rules: a false HC | Each pair stores the rule that set its status; HC only from T1 and T5; the QA case is checked by a geneticist. |
-| Traceability: frequencies and open data change over time | The frequencies are read at query time, so they are always current; the pairs are rebuilt after each open-data re-annotation; the stored rule explains the status. |
+| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and after each open-data re-annotation, so they follow the current frequencies; the stored rule explains the status. |
 
 ## Frozen scope
 
@@ -115,7 +115,7 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 - ACMG/ClinGen classification of the CNV.
 - Kinship check (KING, peddy) and IGV confirmation of de novo calls.
 - No change to the Nextflow pipelines.
-- No backfill of loaded cases. No change to the MCP prompt.
+- No change to the MCP prompt.
 
 ### etl
 
@@ -125,11 +125,12 @@ No feature flag. No backfill: loaded cases get pairs when they are imported agai
 
 ### etl
 
+- **Cohort columns for C3 and S2:** the frequency tables split WGS and WXS. Proposal: use the `*_not_affected` columns of the proband's experimental strategy.
+- **Cost of the tenant rebuild:** each import rebuilds every pair of the tenant. The frequency and consequence rules are applied first, so few SNVs and CNVs reach the pairing. Proposal: measure on the largest QA tenant; if too slow, rebuild only the imported part and the parts whose pairs cross 5 %.
 - **Trio with the DRAGEN CNV set only:** that set has no `parental_origin`. Proposal: treat it as no trio (T3).
 
 ### portal (backend)
 
-- **Cohort columns for C3 and S2:** the frequency tables split WGS and WXS. Proposal: use the `*_not_affected` columns of the proband's experimental strategy.
 - **AC5 wording:** access to occurrences is checked per tenant, not per case. Proposal: align the story's AC with that.
 
 ### story / product
