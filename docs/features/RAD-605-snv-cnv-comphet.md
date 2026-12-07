@@ -37,7 +37,7 @@
 
 ## Chosen approach
 
-**Summary:** the ETL applies every rule and rebuilds the eligible pairs in a new per-tenant table at each import; the portal shows them like the RAD-39 compound hets; every CNV frequency of the platform also compares MANE exons.
+**Summary:** the ETL applies every rule and rebuilds the eligible pairs in a new per-tenant table at each import; the portal shows them like the RAD-39 compound hets.
 
 ### etl
 
@@ -61,8 +61,6 @@
   - **Uncertain origins** (`AMBIGUOUS`, `POSSIBLE_*`, `UNKNOWN`, `BOTH`): HC_CANDIDATE, phase to check in IGV.
   - **Cis (T6):** dropped, so `status` is `HC` or `HC_CANDIDATE`.
 - **Readers:** the portal backend. Additive for the MCP.
-- **CNV frequencies (all CNVs, germline and somatic):** two CNVs match when they have the same class, at least 80 % reciprocal overlap and the same set of MANE Select exons; a CNV that hits no MANE exon matches on overlap only. One rule for the cohort frequency tables and the gnomAD-SV match. On QA, the overlap alone marked as common about a third of the CNV × gene units that hit MANE exons.
-  - **Readers:** the portal CNV frequency and gnomAD columns and the MCP keep their columns; their values change.
 
 ### portal (backend)
 
@@ -78,7 +76,7 @@
 
 | Module | Area | Kind of change |
 |---|---|---|
-| etl | new per-tenant pair table (migration), pair rebuild, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note; germline and somatic CNV frequency inserts, gnomAD-SV match of the CNV occurrence inserts and re-annotations | new / modified |
+| etl | new per-tenant pair table (migration), pair rebuild, `import_part` phase 5 chain, `reannotate_open_data`, table mapping, data QA, upgrade note | new / modified |
 | portal (backend) | germline SNV and CNV occurrence fields and query builders, OpenAPI, TS and Python clients, test DDL and fixtures, local docker DDL | new / modified |
 | portal (frontend) | germline SNV and CNV table settings, a new cell, facet config, EN/FR translations | new / modified |
 
@@ -91,16 +89,14 @@
 | 3 | Labels | portal (frontend) | EN/FR: column, facet, `HC`, `HC_CANDIDATE` and the status reasons, validated by the geneticists | — | yes |
 | 4 | UX | portal (frontend) | How the cell shows the genes, partner counts and status in both tables, mockup validated | — | yes |
 | 5 | Pairs column, facet and click | portal (frontend) | Column and cell in both tables, boolean facet, click opens a new query with the gene and partner pills | Tasks 2, 3, 4 | yes once 2 is deployed |
-| 6 | One CNV matching rule | etl | Same class, 80 % overlap and same MANE exon set in the germline and somatic frequency inserts and gnomAD-SV matches, tests, upgrade note | — | yes (values change, no schema change) |
 
 ## Merge and rollout order
 
 1. etl: task 1. Before the deploy, create the pair table in every `<tenant>_tenant` database. Otherwise the pair rebuild fails, and the portal fails on the tenants with no new import.
 2. portal backend: task 2, after step 1 in each environment. Otherwise the routes fail on a missing table.
 3. portal frontend: task 5 with the labels of task 3, after step 2. Otherwise the tables ask for fields the API does not have.
-4. etl: task 6, in any order. After the deploy, run `reannotate_open_data` once, forced. Otherwise loaded CNVs keep their old gnomAD-SV frequency; the cohort frequencies follow at each tenant's next import.
 
-No feature flag. No backfill: each tenant gets the pairs of all its loaded cases at its next import, or at once with the forced run of step 4.
+No feature flag. No backfill: each tenant gets the pairs of all its loaded cases at its next import.
 
 ## Test strategy
 
@@ -109,7 +105,6 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 - **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule and per status row.
 - **AC1 (frequencies):** an import of another part removes a pair, and a later one brings it back.
 - **AC4:** a re-imported SNV or CNV task replaces its pairs; the DRAGEN and slivar sets of one sequencing give each pair once.
-- **Task 6:** integration tests on the matching rule, for the cohort frequencies and the gnomAD-SV match.
 - **Data QA:** both sides of every pair exist in the tenant's SNV and CNV occurrences of the same sequencing; `status` and the rule in their dictionaries.
 
 ### portal (backend)
@@ -120,7 +115,6 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 ### portal (frontend)
 
 - **AC3:** Vitest on the cell and the click; one new Cypress spec on the SNV and CNV tabs of a seeded trio.
-- **Task 6:** the Cypress specs that check CNV frequency values on QA may need new values.
 
 ### QA (manual)
 
@@ -132,15 +126,15 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 | Risk (from the story) | How it is covered |
 |---|---|
 | Patient or identifying data | Same tenant access check as the occurrence routes; StarRocks reads run as the user. |
-| Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | One MANE exon source for the pairs and the CNV frequencies; fixtures pin the exon and breakpoint edges. |
+| Genomic formats or data: coordinates, MANE coding exons, read-depth breakpoints | One MANE exon source for all pairs; fixtures pin the exon and breakpoint edges. |
 | Clinical rules: a false HC | HC only from T1 and T5; the doubtful T1 cases (low depth, no VAF, SNV near a breakpoint) go to T2; a geneticist checks the QA cases. |
-| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and re-annotation; the stored rule is shown as the status reason. Task 6 changes every CNV frequency once; its upgrade note says so. |
+| Traceability: frequencies and open data change over time | The pairs are rebuilt at each import and re-annotation; the stored rule is shown as the status reason. |
 
 ## Frozen scope
 
 ### all
 
-- SNV × SNV pairs (RAD-39), CNV × CNV pairs, somatic pairs (somatic CNV frequencies follow task 6).
+- SNV × SNV pairs (RAD-39), CNV × CNV pairs, somatic pairs.
 - ACMG/ClinGen classification of the CNV.
 - Kinship check (KING, peddy) and IGV confirmation of de novo calls.
 - No change to the Nextflow pipelines.
@@ -149,6 +143,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 ### etl
 
 - No gnomAD v4 exome CNV source.
+- No change to how the CNV frequencies are computed (cohort and gnomAD-SV): the pairs read them as they are. A separate ticket can make the CNV matching compare MANE exons.
 
 ## Open questions
 
