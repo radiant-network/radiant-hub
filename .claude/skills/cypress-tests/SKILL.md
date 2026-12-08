@@ -30,7 +30,7 @@ Reports hold secrets in clear: request bodies with the test account and `client_
 |---|---|
 | Pasted errors | Use as is. Flag any secret they contain without repeating it |
 | Slack report link | Ask for the downloaded file instead: a presigned URL carries temporary AWS credentials. Already pasted: flag it, download it with `curl -s -o <file>` (prints nothing), never repeat it |
-| JUnit XML, mochawesome JSON or HTML | `python3 -I .claude/skills/cypress-tests/scripts/report_summary.py <file>`: totals, run window (UTC), failures by spec, redacted messages and `cypress/` stack lines |
+| JUnit XML, mochawesome JSON or HTML | `python3 -I .claude/skills/cypress-tests/scripts/report_summary.py <file> --previous <reference>`: totals, run window (UTC), failures by spec with their tag and `new` or `still` against the reference, tests fixed since, redacted messages and `cypress/` stack lines. Reference: the previous nightly's report, or for a Ferlease the last nightly before the run |
 | Screenshot | Last resort, for a failure that the message cannot explain. Ask before you open each one: its command log shows presigned URLs, never copy one |
 
 ## 3. Read the code that ran
@@ -51,6 +51,8 @@ One theme = one cause = one fix, whatever the number of specs.
 | Signature | Cause | Fix |
 |---|---|---|
 | Title tagged `[RAD-…]`, `[SJRA-…]` or `[CLIN-…]` | Known bug, left red on purpose | None: list it, don't diagnose |
+| `still` | Predates the window, or the PR for a Ferlease | The reference triage's cause and fix |
+| Tagged test under « fixed since previous » | Bug fixed, or the test changed | Check the ticket, drop the tag if fixed |
 | Value assertion fails, a backend or ETL change in the window | Product change the specs didn't follow | Test data or POM |
 | Value assertion fails, no code change | QA data changed (reference reload, ETL) | Test data, after reading the new value |
 | `Expected <x> not to exist`, the list grew | Feature shipped ahead of the specs | POM |
