@@ -3,8 +3,8 @@
 ## Story
 
 - **Link:** [RAD-388](https://ferlab-crsj.atlassian.net/browse/RAD-388)
-- **Assigned reviewer:** TBD
-- **Status:** Draft
+- **Assigned reviewer:** jecos
+- **Status:** Approved
 - **Branches:** one per sub-task, named after its key (to create): etl, api and mcp (task 1), ui (task 2)
 - **Acceptance criteria (ticket, 2026-12-01):**
   1. No gnomAD identifier contains `v3`, except the API alias, the legacy Iceberg table, the migration and old design docs. The plan adds the legacy StarRocks view (see open questions).
@@ -171,7 +171,6 @@ The story checks no business risk. The technical risks of the rename are covered
 
 ### story / product
 
-- **Reviewer:** TBD.
 - **Components:** the ticket has `api` and `etl`. Proposal: add `ui`, `cypress` and `mcp`.
 - **Sub-tasks:** the four sub-tasks (etl, api, mcp, ui with cypress) are to be created under RAD-388. Their keys set the branch names.
 - **`user_preference` migration:** not in the ticket. Proposal: include it.
@@ -196,10 +195,10 @@ The story checks no business risk. The technical risks of the rename are covered
 
 | | |
 |---|---|
-| Reviewer | TBD |
-| Date | … |
+| Reviewer | jecos |
+| Date | 2026-12-08 |
 | Plan review duration | … min |
-| Decision | Approved / Approved with adjustments / Rework needed |
+| Decision | Approved with adjustments (legacy StarRocks view added) |
 | Comments | … |
 
 ## Deviation log
