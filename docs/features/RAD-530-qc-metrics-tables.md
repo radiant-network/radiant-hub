@@ -26,7 +26,7 @@
 - **DAG:** `radiant-import-qc-metrics`, triggered by the case scheduler after the QC cases DAG, whatever the QC outcome, as the scheduler triggers the others. It can also run by hand. Run config: `excluded_tenants` (list of strings, optional, default `$RADIANT_ETL_EXCLUDED_TENANTS`, as the other cases DAGs; example `["tenant2"]`).
 - **Discovery:** the QC tasks that have `aggqc` / `json` output documents and no row in `qc_metric_raw`, per tenant. The first run loads every task registered since RAD-153 (the backfill, AC8), and each later run loads the new ones (AC6).
 - **Parsing:** a Python task reads each file from S3 (a few KB), checks `schema_version` 1.x, and flattens it. A bad file (other version, no version, unreadable) is skipped; the other files load, then the task fails and names each bad file (AC9), as the gene coverage load does.
-- **Table `qc_metric_raw`** (per tenant): one row per (QC task, sequencing experiment, section, metric), with `case_id`, a number or a text value, and the section as the file names it (`aln_metrics`, `variant_metrics`, `cnv_metrics`, `pedigree`, one per DRAGEN file type, one per Picard tool). It holds every value of the file, with its source label (AC3) and its nulls (AC4), for audit and to re-normalise without reading S3 again.
+- **Table `qc_metric_raw`** (per tenant): one row per (QC task, sequencing experiment, section, metric), with `case_id`, a number or a text value, and the section as the file names it (`qc_metrics.aln_metrics`, `pedigree`, one per DRAGEN file type, one per Picard tool; see the schema below). It holds every value of the file, with its source label (AC3) and its nulls (AC4), for audit and to re-normalise without reading S3 again.
 - **Table `qc_metric`** (per tenant): one row per (QC task, sequencing experiment, canonical key) with a value, with `case_id`, a number or a text value, `source` (`dragen`, `picard` or `qc_pipeline`) and the technical key `strategy` (`wgs` / `wxs`). A key with no value has no row: the API reads it as null, never 0 (AC4). The keys are the POC's (alignment, coverage, WES enrichment, sex, variants and callability, CNV; AC1), from DRAGEN and Picard, plus the pipeline's `sex_check` and `pedigree_validation` verdicts. The GA4GH `aln_metrics` and `variant_metrics` stay in the raw table only, as in the POC: they are not the quantities the tab shows.
 - **Normalisation:** the POC's rules, ported into the ETL package with their tests: coverage from the genome for WGS, from the QC coverage region then the capture then the target bed for WES (strategy from the experiment's `experimental_strategy_code`); Picard first, DRAGEN as fallback; derived values (unique reads, % on target, % off bait, passing CNVs); percentages on 0–100; "NA" as no value. Adapted to v2.1.0: each `dragen_metrics` file type maps to the POC's module; the duplicate reads percentage is derived (v2.1.0 drops DRAGEN's percentage column); CNV counts come from `cnv_metrics`; AT and GC dropout come from Picard only (v2.1.0 has no DRAGEN GC metrics).
 - **Table `qc_relatedness`** (per tenant): one row per (QC task, sample pair), with both experiments, the expected relationship and relatedness, the measured relatedness, `ibs0`, `ibs2` and the pipeline's `verdict` (AC2). The file lists each pair in both samples' JSON: the load keeps one row per pair. A pair whose partner matches no member of the QC task is skipped and counted in the run log (somalier runs per family, so this is not expected).
@@ -36,6 +36,87 @@
 - **Statuses:** the load stores the raw values and the verdicts already in the file (`sex_check`, `pedigree_validation`, one `verdict` per relatedness pair). It computes no status: the API sets the pass/warning/fail status of each metric and returns the limits, as RAD-532 does for gene coverage. The pipeline's own alignment, coverage and contamination checks are in its HTML only, not in the JSON.
 - **Access path:** the ETL's own StarRocks connection writes; the clinical tables are read through the existing JDBC catalog, as for the gene coverage load.
 - **Migration:** a new migration file creates the tables in each tenant database, with an upgrade note, as RAD-315 did. No change to an existing table.
+
+#### Schema
+
+Three StarRocks primary key tables per tenant, distributed by `task_id`. A second load of the same task upserts the same keys (AC7).
+
+`qc_metric_raw`, key (`task_id`, `seq_id`, `section`, `metric`):
+
+| Column | Type | Content |
+|---|---|---|
+| `task_id` | INT | the `quality_control_metrics` task |
+| `seq_id` | INT | the sequencing experiment, from `biosample.id` |
+| `section` | VARCHAR(128) | the JSON path of the object that holds the metric: `qc_metrics.aln_metrics`, `pedigree`, `dragen_metrics.mapping_metrics`, `picard_metrics.HsMetrics`… |
+| `metric` | VARCHAR(512) | the key as the file names it |
+| `case_id` | INT | the case of the QC task |
+| `value_number` | DOUBLE | a numeric value, else null |
+| `value_text` | VARCHAR(1024) | a text value, else null; both null for a JSON `null` (AC4) |
+
+`qc_metric`, key (`task_id`, `seq_id`, `key`):
+
+| Column | Type | Content |
+|---|---|---|
+| `task_id`, `seq_id`, `case_id` | INT | as in `qc_metric_raw` |
+| `key` | VARCHAR(64) | the canonical key (`mean_coverage`, `contamination`, `sex_check`…), or `strategy` |
+| `value_number` | DOUBLE | in display units: percentages on 0–100 |
+| `value_text` | VARCHAR(1024) | a text value (`strategy`, `ploidy_estimation`, the verdicts) |
+| `source` | VARCHAR(16) | `dragen`, `picard` or `qc_pipeline`; null on `strategy` |
+
+`qc_relatedness`, key (`task_id`, `seq_id_a`, `seq_id_b`), with `seq_id_a` < `seq_id_b` so each pair has one row:
+
+| Column | Type | Content |
+|---|---|---|
+| `task_id`, `case_id` | INT | as in `qc_metric_raw` |
+| `seq_id_a`, `seq_id_b` | INT | the two sequencing experiments of the pair |
+| `expected_relationship` | VARCHAR(32) | from the pedigree: `Parent-child`, `Sib-sib`, `Unrelated`, `Other` |
+| `expected_relatedness`, `relatedness` | DOUBLE | expected and measured by somalier |
+| `ibs0`, `ibs2` | BIGINT | somalier's IBS counts |
+| `verdict` | VARCHAR(16) | `pass`, `warn` or `fail`, from the pipeline |
+
+#### Example
+
+Synthetic WGS trio: case 1, QC task 501, proband `seq_id` 11, mother 12, father 13. Part of the proband's `metrics.json`:
+
+```json
+{
+  "schema_version": "1.0",
+  "biosample": {"id": "ALQ-11"},
+  "qc_metrics": {"aln_metrics": {"pct_reads_mapped": 99.2, "cross_contamination_rate": null}},
+  "pedigree": {"sex_check": "pass", "pedigree_validation": "pass",
+               "relatedness": [{"sample_b": "ALQ-12", "expected_relationship": "Parent-child",
+                                "expected_relatedness": 0.5, "relatedness": 0.49, "ibs0": 12, "ibs2": 5310, "verdict": "pass"}]},
+  "dragen_metrics": {"mapping_metrics": {"Total input reads": 812345678, "Estimated sample contamination": 0.0012},
+                     "wgs_coverage_metrics": {"Average alignment coverage over genome": 41.3}}
+}
+```
+
+`qc_metric_raw` (extract):
+
+| task_id | seq_id | section | metric | case_id | value_number | value_text |
+|---|---|---|---|---|---|---|
+| 501 | 11 | `qc_metrics.aln_metrics` | `pct_reads_mapped` | 1 | 99.2 | |
+| 501 | 11 | `qc_metrics.aln_metrics` | `cross_contamination_rate` | 1 | | |
+| 501 | 11 | `pedigree` | `sex_check` | 1 | | pass |
+| 501 | 11 | `dragen_metrics.mapping_metrics` | `Estimated sample contamination` | 1 | 0.0012 | |
+| 501 | 11 | `dragen_metrics.wgs_coverage_metrics` | `Average alignment coverage over genome` | 1 | 41.3 | |
+
+`qc_metric` (extract): the contamination fraction becomes a percentage; the null `cross_contamination_rate` gives no row.
+
+| task_id | seq_id | key | case_id | value_number | value_text | source |
+|---|---|---|---|---|---|---|
+| 501 | 11 | `strategy` | 1 | | wgs | |
+| 501 | 11 | `total_input_reads` | 1 | 812345678 | | dragen |
+| 501 | 11 | `contamination` | 1 | 0.12 | | dragen |
+| 501 | 11 | `mean_coverage` | 1 | 41.3 | | dragen |
+| 501 | 11 | `sex_check` | 1 | | pass | qc_pipeline |
+| 501 | 11 | `pedigree_validation` | 1 | | pass | qc_pipeline |
+
+`qc_relatedness`: the pair is listed in both the proband's and the mother's file, and loads once.
+
+| task_id | seq_id_a | seq_id_b | case_id | expected_relationship | expected_relatedness | relatedness | ibs0 | ibs2 | verdict |
+|---|---|---|---|---|---|---|---|---|---|
+| 501 | 11 | 12 | 1 | Parent-child | 0.5 | 0.49 | 12 | 5310 | pass |
 
 ## Modules impacted
 
