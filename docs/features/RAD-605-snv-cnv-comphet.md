@@ -24,7 +24,7 @@
   | C4 | CNV | Frequency < 5 % in gnomAD-SV v4 (genomes) or gnomAD v4 exome CNV. Plan: gnomAD-SV only. |
   | S1 | SNV | A retained coding or splice consequence, or SpliceAI > 0.2. |
   | S2 | SNV | Frequency < 5 % in the non-affected patients of the cohort and < 5 % in gnomAD. |
-  | X1 | Pair | No pair on chromosome X for a male or `unknown` sex proband, except in PAR1 and PAR2. No pair on chromosome Y. |
+  | X1 | Pair | No pair on chromosome X for a male or `unknown` sex proband, except in PAR1 and PAR2. No pair on chromosome Y. A proband with an X-wide loss (45,X) is hemizygous on all of chrX, PARs included. |
   | Q1 | SNV, CNV | Both pass the platform's quality gate: for SNVs the same as the frequencies; for CNVs `filter` PASS (DRAGEN's quality and length filters). |
 
   | # | CNV | SNV position | Trio | Condition | Status (first match) |
@@ -61,6 +61,7 @@
 - **Pairing (P1, P2):** the SNV's consequence on a MANE transcript (`snv__consequence.is_mane_select` or `is_mane_plus`) against the CNVs of the same sequencing that overlap a CDS segment of a MANE Select or MANE Plus Clinical transcript of the same gene (the CDS table). One row per gene, even when both transcripts match. The CDS coordinates also hold for a gene with one coding exon, where the Ensembl exon phases cannot tell the coding exon from a UTR-only one ([Ensembl Exon.pm](https://ensembl-hive.readthedocs.io/en/main/perl/Exon_8pm_source.html)). A gene with no MANE transcript gets no pair.
 - **SNV rules (S1):** the MANE consequence (`consequences`) holds a retained VEP term, or `spliceai_ds` > 0.2. The retained terms: every HIGH and MODERATE term, plus `splice_region_variant`, `splice_donor_5th_base_variant`, `splice_donor_region_variant` and `splice_polypyrimidine_tract_variant`, which [VEP](https://mart.ensembl.org/info/genome/variation/prediction/predicted_data.html) rates LOW. The geneticists validate the list; a synonymous variant needs SpliceAI.
 - **chrX and chrY (X1):** no chrX pair for a male or `unknown` sex proband, except in PAR1 and PAR2: two fixed GRCh38 intervals in the pair rebuild ([Ensembl](https://mart.ensembl.org/info/genome/genebuild/human_PARS.html)), so no slivar is needed. No pair on chrY, whatever the sex: outside the PARs it has one copy, and the reference keeps the PARs on chrX.
+  - **X-wide loss:** a proband whose `filter` PASS CN = 1 calls cover at least 90 % of chrX has one chrX (45,X). With one allele, a compound het cannot exist.
 - **Quality (Q1):** the SNV passes the quality gate of the frequencies (`gq` ≥ 20, `filter` PASS, `ad_alt` ≥ 3); the CNV is `filter` PASS, as in the CNV cohort frequency. When a later import rejects a CNV, the rebuild removes its pairs.
 - **Status (T1 to T6):** a doubtful case never gets HC.
   - **T1:** `ad_ratio` ≥ 0.9, `zygosity` `HOM`, `ad_total` ≥ 15, and the SNV outside the confidence intervals of the deletion breakpoints (`cipos`, `ciend`). Otherwise T2, also when `ad_ratio` is NULL or `zygosity` is `UNK`.
@@ -108,7 +109,7 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### etl
 
-- **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule (a chrY case for X1) and per status row, including the CNV set rule (slivar, else DRAGEN).
+- **AC1, AC2:** StarRocks integration tests, one fixture per eligibility rule (for X1: a chrY case, and a female proband with CN = 1 calls on 90 % of chrX) and per status row, including the CNV set rule (slivar, else DRAGEN).
 - **AC1 (P1, P2):** a CNV on a UTR-only exon gets no pair; a gene with one coding exon gets its pair; a pair on a MANE Plus Clinical transcript only is listed once per gene.
 - **AC1 (frequencies):** an import that moves a frequency across 5 % adds or removes a pair; a NULL gnomAD or cohort frequency passes.
 - **AC4:** a re-imported SNV or CNV task replaces its pairs, with no duplicates.
@@ -156,7 +157,6 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 
 ### story / product
 
-- **chrX-wide loss (X1).** In a 45,X proband, or a male registered as female, a CN = 1 call can cover the whole chrX, and every rare chrX SNV then gets an HC pair (T1). The gene is truly hit, but "trans proven" is the wrong mechanism (monosomy, usually not inherited), and a gene-filtered view shows one pair, not the flood. Options: keep it (the flood and the partner's size point to monosomy; the X-wide CNV is already in the CNV table), or treat a proband with a CN = 1 call on at least 90 % of chrX (outside the PARs) as hemizygous, like a male: no chrX pair.
 - **Gains with one breakpoint in G (C1).** A tandem gain with one breakpoint inside G usually leaves a complete copy of G, so it does not break the gene; only a gain with both breakpoints inside G does (ClinGen gain 2I; one breakpoint, 2J/2K: 0 points unless the phenotype is specific, [Riggs 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7313390)). With a trio, such a pair can still get T5 HC. Options: C1 needs both breakpoints inside G; or keep one breakpoint and give a gain pair HC_CANDIDATE only; or keep C1 as it is.
 
 ## Approval
