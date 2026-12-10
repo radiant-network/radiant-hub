@@ -38,10 +38,10 @@
   - Filter, sort and statistics: a second numeric field definition that maps `gnomad_v3_af` to the `gnomad_af` column, through the existing field alias mechanism, in the same field lists. The current UI's gnomAD facet is numeric and reads its range from statistics.
 - **PostgreSQL migration:** replaces the key `gnomad_v3_af` with `gnomad_af` in `saved_filter.queries` (AC 3) and in `user_preference.content` (saved table layouts hold the column id). Idempotent, applied at backend startup. It ships in the UI PR (task 2): the stored keys must switch when the UI switches, not before.
 - **Cohort link:** the frontend code that reads the cohort value (the gnomAD link and its translation key) changes in this PR, since the cohort value has no alias.
-- **Ranger view policy:** `BootstrapMaskingPolicies` adds `sr_access_shared_views`, through `EnsureViewAccessPolicy`: SELECT on every view (`*`) of the base database, for the same roles as `sr_access_shared`.
+- **Ranger view policy:** `BootstrapMaskingPolicies` adds `sr_access_shared_gnomad_legacy_view`, through `EnsureViewAccessPolicy`: SELECT on the view `gnomad_genomes_v3` of the base database only, for the same roles as `sr_access_shared`.
   - Why: users read StarRocks under their own JWT, through the mysql-proxy, so Ranger decides. In Ranger, `table` and `view` are sibling resources and one policy cannot cover both. The base database has only `sr_access_shared`, a table policy, so no user can read a view there. The `auth` database and each tenant already have a `*_views` companion for this reason.
   - Proof, on the local stack (2026-12-02): as `cbtn-lab`, a non-admin demo user, a view on `gnomad_genomes_v3` in the base database gives `Access denied; you need (at least one of) the SELECT privilege(s) on VIEW`, while the table returns its rows. With this policy added, the view returns the same rows.
-  - Why `*`: the same shape as the other `*_views` policies. The base database holds only non-PII reference data, whose tables every user already reads, so the policy opens nothing new. It stays after the legacy view is dropped, ready for the next view there.
+  - Why one view, not `*`: the base database also holds the ETL's pipeline views (`case_member`, `current_experiment`, `pipeline_case`…), which read the clinical catalog of every tenant, with no tenant filter and no PII mask. Proof, on minikube (2026-12-09): with a policy on `*`, a non-admin tenant user reads `case_member`, `current_experiment` and `pipeline_case`, while the catalog table itself stays denied. The alias-removal ticket drops the policy with the view.
   - Applied by `cmd/refresh-tenants`, not by the API: it needs the Ranger admin credentials (see rollout).
 - **Generated:** Swagger, TS and Python clients (AC 5).
 - **Test copies:** the hand-made StarRocks DDL copies, the fixtures and the seed scripts.
@@ -109,7 +109,7 @@ On QA, a merge to `main` deploys the portal and the MCP, so the window opens wit
 
 10. Announce the window, run `cmd/refresh-tenants` from the release that carries task 1b, pause the three DAGs, run the StarRocks migration, deploy the ETL, the portal backend and the MCP right away, then unpause the DAGs.
 
-**Rollback:** the data does not change, so dropping the legacy view and renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. The Ranger view policy can stay: it grants only reads of the base database's views. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
+**Rollback:** the data does not change, so dropping the legacy view and renaming back (`gnomad_joint` → `gnomad_genomes_v3`, `gnomad_af` → `gnomad_v3_af`) restores the old schema. The Ranger view policy can stay: it names only the legacy view. On QA, revert the portal and MCP PRs as well, since QA follows `main`. In prod and for the ETL, redeploy the previous images.
 
 **Task 2**
 
@@ -129,7 +129,7 @@ No backfill and no feature flag: the data does not change.
 - **AC 3 (task 2):** migration test on a saved filter and a table preference: the old key is replaced, the rest is unchanged.
 - **AC 5:** the Swagger diff shows the renames and the deprecated fields.
 - **Compatibility:** the current UI builds and its tests pass against the regenerated client.
-- **Ranger view policy:** the `BootstrapMaskingPolicies` test asserts `sr_access_shared_views` (base database, view `*`, the shared roles), as for the other `*_views` policies.
+- **Ranger view policy:** the `BootstrapMaskingPolicies` test asserts `sr_access_shared_gnomad_legacy_view` (base database, the view `gnomad_genomes_v3` and no other, the shared roles).
 
 ### portal (frontend)
 
@@ -205,4 +205,4 @@ The story checks no business risk. The technical risks of the rename are covered
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| … | … | … | … |
+| 2026-12-09 | The Ranger view policy on `*` of the base database also opened the ETL's pipeline views, which read the clinical catalog of every tenant (seen on minikube). Scoped to the legacy view `gnomad_genomes_v3`, renamed `sr_access_shared_gnomad_legacy_view`. | — | pending |
