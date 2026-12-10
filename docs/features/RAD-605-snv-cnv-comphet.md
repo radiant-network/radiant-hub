@@ -3,8 +3,8 @@
 ## Story
 
 - **Link:** [RAD-605](https://ferlab-crsj.atlassian.net/browse/RAD-605)
-- **Assigned reviewer:** TBD
-- **Status:** Draft
+- **Assigned reviewer:** Celine
+- **Status:** Approved
 - **Branch (all repos):** `feat/rad-605-snv-cnv-comphet`
 - **Acceptance criteria** (copied from the story on 2026-12-07; the rules P1 to Q1 and T1 to T6 are below):
   - **AC1:** a pair is listed only if the SNV and the CNV pass every eligibility rule (P1 to Q1).
@@ -155,16 +155,6 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 ### story / product
 
 - **Edges of G (C1, C2, T5a).** "Inside G" and "contains all of G" need edges: the gene (UTRs and introns included) or its MANE CDS, as P2. With the gene, a breakpoint in an intron counts as inside G.
-
-## Approval
-
-| | |
-|---|---|
-| Reviewer | TBD |
-| Date | … |
-| Plan review duration | … min |
-| Decision | Approved / Approved with adjustments / Rework needed |
-| Comments | … |
 
 ## Deviation log
 
