@@ -24,7 +24,7 @@ Joindre les gènes entre tables sans perdre d'information : chaque table qui por
 
 ### `hgnc_xref_v1`
 
-Recalculée entièrement à chaque nouvelle version depuis toutes les versions brutes que l'ODL garde (`raw/landing/hgnc/<version>/`), donc reconstructible :
+Recalculée entièrement à chaque nouvelle version depuis toutes les versions brutes que l'ODL garde (`raw/landing/hgnc/<version>/`), donc reconstructible. C'est un nouveau mode de lecture dans l'ODL : les jobs existants lisent une seule version, celui-ci lit tous les dossiers de version et prend `release_date` dans le nom du dossier (aucune table de contrat n'a de colonne de version, la version n'est que le nom de la branche Iceberg). Chaque release est lue avec son propre en-tête : celle du 2025-05-06 a 54 colonnes (`location_sortable` en plus), une lecture groupée décalerait les colonnes.
 
 ```sql
 SELECT id_type, id, hgnc_id,
@@ -72,16 +72,17 @@ Exemple (MYH16, HGNC:31038) : VEP 114 écrit `ENSG00000002079` ; HGNC a depuis r
 Le fichier passe par l'ODL (source `hgnc`, `UpdateMode.AUTO`), pas par un chargement manuel dans l'ETL (modèle COSMIC) : la mécanique de MAJ auto existe déjà, il n'y a rien à construire.
 
 - **ODL** : le DAG `discover-new-source-versions` tourne chaque jour à 6h. Une source `UpdateMode.AUTO` n'a besoin que d'un `get_latest_version()` (comme DDD/HPO).
-- **Radiant** : `reannotate_open_data` tourne chaque samedi et déclenche `import_open_data`, qui saute les sources sans nouveau snapshot. Ajouter `hgnc` aux sources de `import_open_data` suffit → **hebdo de fait**.
+- **Radiant** : `reannotate_open_data` tourne chaque samedi et déclenche `import_open_data`, qui saute les sources sans nouveau snapshot. Ajouter `hgnc` aux sources de `import_open_data` suffit → **hebdo de fait**. Dans un environnement qui garde ses sources sur les tables d'avant les contrats (`RADIANT_OPEN_DATA_USE_LEGACY_TABLES`, `*` par défaut), la lookup n'est pas construite, comme `gene_reference_transcript` : à dire dans l'upgrade note.
 - **Rythme HGNC** observé dans les archives datées : ~1–2 publications/mois, en début de mois, irrégulier (ex. 12-01 et 12-04, 10-02 et 10-06, rien en novembre). L'hebdo couvre largement.
-- **Stratégie de version** : télécharger **la dernière archive mensuelle datée** (`hgnc/archive/archive/monthly/tsv/hgnc_complete_set_YYYY-MM-DD.txt`, trouvée par listing GCS) plutôt que le fichier live :
+- **Stratégie de version** : télécharger **la dernière archive mensuelle datée** (`hgnc/archive/archive/monthly/tsv/hgnc_complete_set_YYYY-MM-DD.txt`, trouvée par listing GCS, nouveau mode de découverte dans l'ODL ; le listing public répond sans authentification) plutôt que le fichier live :
   - version = la date → c'est aussi la date de release enregistrée ;
   - URL immuable, gardée 365 j → rejouable ;
   - le `Last-Modified` du live (2026-12-04) = la dernière archive, donc rien n'est perdu.
-- **Fichier des retraits** : `withdrawn.txt` est cumulatif (tous les retraits depuis l'origine), il suffit de la dernière version. Archivé aussi par date (`withdrawn_YYYY-MM-DD.txt`), mais pas pour chaque date du complete set (rien au 2026-12-04) : prendre la dernière archive à la même date ou avant.
-- **Amorçage de l'historique** : lancer l'import ODL avec les versions passées (`version=2025-05-06`, …), jusqu'à la release du cache VEP ; plus loin n'apporte rien. Les trimestrielles depuis 2020-07 sont gardées, les mensuelles 365 j (2025-05-06 est encore en ligne).
+- **Fichier des retraits** : `withdrawn.txt` est cumulatif (tous les retraits depuis l'origine), il suffit de la dernière version. Archivé aussi par date (`withdrawn_YYYY-MM-DD.txt`), mais pas pour chaque date du complete set (rien au 2026-12-04) : on télécharge le fichier courant. Un retrait plus récent que le complete set chargé est sans effet, la règle regarde d'abord si le gène est encore dans `hgnc_v1`.
+- **Historique, rattrapage automatique** : chaque téléchargement `hgnc` dépose aussi le complete set de toutes les releases manquantes dans le brut, depuis le 2025-05-06 (release du cache VEP ; plus loin n'apporte rien) jusqu'à la version traitée. Un seul import suit, sur la version traitée : `hgnc_xref_v1` relit tous les dossiers déposés. Le premier run fait donc l'amorçage (33 releases au 2026-12-10, toutes avec les trois colonnes lues), les suivants comblent un trou laissé par une panne. Le paramètre `history_start` du DAG de téléchargement déplace le point de départ. `version` vide sur un run manuel = la dernière release.
+- **Version ancienne à la main** : le tag `latest` suit la dernière version importée, pas la date la plus haute. Un run manuel avec une `version` ancienne remet `hgnc_v1` et la lookup sur cette release ; relancer ensuite sans version.
 
-**Périmètre** : deux repos, `radiant-open-datalake` (source, normalizer Spark, contrats `hgnc_v1`, `hgnc_withdrawn_v1` et `hgnc_xref_v1`, amorçage) puis l'ETL (`hgnc_gene_lookup`, QA). Composant Jira `etl` (pas de composant ODL).
+**Périmètre** : deux repos, `radiant-open-datalake` (source, normalizer Spark, contrats `hgnc_v1`, `hgnc_withdrawn_v1` et `hgnc_xref_v1`, amorçage) puis l'ETL (`hgnc_gene_lookup`, QA). Composants Jira `opendatalake` et `etl`.
 
 ## 2. TSV ou JSON : TSV
 
@@ -93,7 +94,7 @@ Le fichier passe par l'ODL (source `hgnc`, `UpdateMode.AUTO`), pas par un charge
 | Structure | plate | un seul document Solr (`response.docs`), lecture multiLine + explode |
 | Écarts | — | + `uuid`, `curator_notes` ; − 2 colonnes vides dans le TSV |
 
-Le seul gain du JSON (listes typées) ne vaut pas la perte de la détection de format.
+Le seul gain du JSON (listes typées) ne vaut pas la perte de la détection de format. Dans l'ODL, une colonne chargée absente du fichier fait déjà échouer le job avant toute écriture, sans contrôle à ajouter.
 
 ## Mapping TSV → `hgnc_v1`
 
@@ -189,7 +190,7 @@ Le conteneur est en VEP 114.2 ; `vep_cache_version` vient de la config d'infra, 
 
 - Colonne renommée ou supprimée → le Spark ODL échoue (voulu). HGNC arrête les `.txt` (`.tsv` et `.txt` coexistent depuis 2024-08) → `get_latest_version()` ne trouve rien et la tâche échoue chaque jour.
 - Dans les deux cas : pas de nouveau snapshot, le gate Radiant ne voit rien, la lookup garde l'ancienne release. Sans danger pour les données, mais la table vieillit en silence si personne ne regarde les échecs ODL.
-- Parade : alerte sur échec des DAG ODL (à vérifier, peut-être déjà en place).
+- Parade : alerte sur échec des DAG ODL. Aucune n'existe aujourd'hui, pour aucune source : ticket à part.
 
 ### 6. Changement de contenu sans changement de format
 
@@ -203,7 +204,18 @@ Mesuré sur la release courante :
 - 4 ENSG partagés par 2 gènes ; 86 prev_symbols et 1 099 alias partagés par plusieurs gènes.
 - 43 gènes protein-coding sans Ensembl ; 50 gènes sans ENSG ni Entrez.
 
-Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans l'ODL (à la construction de `hgnc_xref_v1`) ou dans la suite dbt en lisant les tables Iceberg depuis StarRocks, si elle atteint le catalogue externe.
+Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans l'ODL, à la construction de `hgnc_xref_v1`. La suite dbt ne lit que les tables StarRocks : elle contrôle `hgnc_gene_lookup` (clé unique, `id_type` connu, forme du `hgnc_id`, nombre de lignes par `id_type`).
+
+## Tâches
+
+Une tâche = une PR. Sous-tâches Jira de RAD-584.
+
+| # | Repo | Tâche | Dépend de |
+|---|---|---|---|
+| 1 | `radiant-open-datalake` | Source `hgnc` (découverte, téléchargement, rattrapage de l'historique), contrats `hgnc_v1`, `hgnc_withdrawn_v1`, `hgnc_xref_v1` | |
+| 2 | `radiant-portal-pipeline` | `hgnc_gene_lookup` dans `import_open_data`, création de la table, upgrade note, QA dbt | 1 |
+
+Ordre de mise en service : déployer 1, laisser passer un premier téléchargement et son import sur chaque environnement (la découverte du lendemain, ou un run manuel sans version), puis déployer 2. Sans les tables `hgnc`, le preflight de `reannotate_open_data` échoue.
 
 ## Pour RAD-581 (hors RAD-584)
 
@@ -220,15 +232,13 @@ Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans 
 | Orphanet (`Orphanet_v1`) | `HGNC_gene_id` (sans préfixe, ex. `8957`) | `hgnc` |
 | DDD (`DDD_v1`) | `hgnc_id` | `hgnc` |
 
-  Formats DDD et HPO réels non vérifiés (probablement nombre seul, `NCBIGene:8192`). OMIM : entrées sans Entrez → null. QA possible : id et symbole d'une même source mènent au même hgnc_id.
+  COSMIC n'a que le symbole (clé `symbol`). Les CNV trouvent leurs gènes par chevauchement de positions avec `ensembl_gene`, dont l'ENSG est disponible (clé `ensembl`). Formats DDD et HPO réels non vérifiés (probablement nombre seul, `NCBIGene:8192`). OMIM : entrées sans Entrez → null. QA possible : id et symbole d'une même source mènent au même hgnc_id.
 - **QA** : nombre de consequences avec `gene_id` et sans hgnc_id, par `source`, avec la liste des gènes codants.
 - **Hors scope, ticket à part si besoin** : avertir à l'upload d'un panel tenant (ancien symbole, ambigu) ; recherche de gènes par alias (portal, MCP).
 
 ## Non vérifié
 
-- Le schéma exact déclaré par les contrats ODL (côté `ContractETLP`).
-- Que l'ODL a le droit de lister le bucket GCS depuis son egress.
+- Que l'ODL peut lister le bucket GCS depuis son egress (le listing répond depuis un poste de dev).
 - Le rythme HGNC est déduit des noms d'archives, pas confirmé par leur doc.
-- La version du cache VEP (114 supposé) et la release Ensembl épinglée dans l'ODL.
-- Que la suite dbt peut lire le catalogue Iceberg externe.
-- Une alerte existante sur l'échec des DAG ODL.
+- La version du cache VEP en production (114 dans la config de test du pipeline). L'ODL n'épingle pas de release Ensembl : la version est saisie à la main, MANE 1.4 la lie à Ensembl 114.
+- Que les versions brutes de l'ODL ne sont jamais purgées en production (aucun code ne les supprime).
