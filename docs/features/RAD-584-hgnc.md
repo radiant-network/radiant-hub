@@ -14,8 +14,8 @@ Joindre les gènes entre tables sans perdre d'information : chaque table qui por
 |---|---|---|---|
 | `hgnc_v1` | ODL, Iceberg | dernière release, une ligne par gène (mapping ci-dessous) | source |
 | `hgnc_withdrawn_v1` | ODL, Iceberg | une ligne par hgnc_id retiré : statut (`Entry Withdrawn` ou `Merged/Split`) et gène(s) de destination | source |
-| `hgnc_xref_v1` | ODL, Iceberg | une ligne par paire `(id_type, id, hgnc_id)` vue dans **toutes** les releases chargées, avec `first_release`, `last_release` | source, QA |
-| `hgnc_gene_lookup` | StarRocks | une ligne par `(id_type, id)` → `hgnc_id`, `symbol` | **la seule table de jointure de l'ETL** |
+| `hgnc_xref_v1` | ODL, Iceberg | une ligne par paire `(id_type, id, hgnc_id)` vue dans les releases chargées **jusqu'à la version importée**, avec `first_release`, `last_release` | source, QA |
+| `hgnc_gene_lookup` | StarRocks | une ligne par `(id_type, id)` → `hgnc_id`, `symbol`, `matched_by` | **la seule table de jointure de l'ETL** |
 
 - Personne ne joint vers une table « gène HGNC » : les tables de gènes reçoivent leur `hgnc_id` par `hgnc_gene_lookup`, puis se joignent entre elles sur `hgnc_id`. Le seul attribut utile, le symbole actuel, est dans la lookup. Pas de copie StarRocks des tables ODL.
 - `hgnc_gene_lookup` est construite dans `import_open_data` par un `INSERT OVERWRITE` qui lit directement les trois tables Iceberg, comme `gene_reference_transcript` (bâtie sur `iceberg_ensembl_transcript` + `iceberg_mane`).
@@ -24,7 +24,7 @@ Joindre les gènes entre tables sans perdre d'information : chaque table qui por
 
 ### `hgnc_xref_v1`
 
-Recalculée entièrement à chaque nouvelle version depuis toutes les versions brutes que l'ODL garde (`raw/landing/hgnc/<version>/`), donc reconstructible. C'est un nouveau mode de lecture dans l'ODL : les jobs existants lisent une seule version, celui-ci lit tous les dossiers de version et prend `release_date` dans le nom du dossier (aucune table de contrat n'a de colonne de version, la version n'est que le nom de la branche Iceberg). Chaque release est lue avec son propre en-tête : celle du 2025-05-06 a 54 colonnes (`location_sortable` en plus), une lecture groupée décalerait les colonnes.
+Recalculée entièrement à chaque import depuis les versions brutes que l'ODL garde (`raw/landing/hgnc/<version>/`), jusqu'à la version importée, donc reconstructible. Une release plus récente déjà déposée (réimport d'une ancienne version, téléchargement en cours) est ignorée : la branche d'une version ne contient jamais de paire postérieure à sa release. Un dossier dont le nom n'est pas une date fait échouer le job. C'est un nouveau mode de lecture dans l'ODL : les jobs existants lisent une seule version, celui-ci lit plusieurs dossiers de version et prend `release_date` dans le nom du dossier (aucune table de contrat n'a de colonne de version, la version n'est que le nom de la branche Iceberg). Chaque release est lue avec son propre en-tête : celle du 2025-05-06 a 54 colonnes (`location_sortable` en plus), une lecture groupée décalerait les colonnes.
 
 ```sql
 SELECT id_type, id, hgnc_id,
@@ -39,7 +39,7 @@ GROUP BY id_type, id, hgnc_id
 ```
 
 - `last_release` = dernière release → paire **actuelle**.
-- Taille : 87 631 paires sur 4 releases (~4 Mo brut), la release courante seule en fait déjà ~87,5 k. L'historique ajoute ~50 paires par an.
+- Taille : 87 631 paires sur 4 releases (~4 Mo brut), la release courante seule en fait déjà ~87,5 k. L'historique ajoute ~50 paires par an. Non remesuré sur les 75 releases chargées depuis le 2021-03-01.
 - Limite acceptée : une paire qui disparaît puis réapparaît ne montre pas le trou. Sans effet sur la règle (actuelle ou non).
 - Pourquoi dans l'ODL et pas cumulée dans StarRocks : `import_open_data` fait des `INSERT OVERWRITE`, une table recréée perdrait l'historique.
 
@@ -51,11 +51,12 @@ Règle appliquée **une fois**, à la construction de la lookup : pour chaque id
 |---|---|---|---|
 | `ensembl` | `snv_consequence` (lignes Ensembl) | 1. ENSG dans la release courante → son gène. 2. Sinon, paire historique menant à **un seul** gène : ce gène s'il est encore présent, sinon on suit la fusion. 3. Sinon : pas de ligne. | ENSG00000293560 → HGNC:31038 (MYH16) ; ENSG00000002079 → HGNC:31038 par l'historique ; ENSG00000215695 → HGNC:10458 (RSC1A1, fusionné) → HGNC:24578 (DDI2) ; ENSG00000230417, deux gènes aujourd'hui → pas de ligne |
 | `entrez` | `snv_consequence` (lignes RefSeq), panels OMIM et HPO | même règle sur l'id NCBI | 84176 → HGNC:31038 |
-| `symbol` | panels des tenants | 1. Symbole actuel → ce gène. 2. Sinon, `prev_symbol` d'un seul gène → ce gène. 3. Sinon : pas de ligne. Jamais les alias (477 sont le symbole actuel d'un autre gène). | `MYH16` → HGNC:31038 ; `A1BGAS` → A1BG-AS1 ; `FACD` (BRCA2 ou FANCD2) → pas de ligne |
+| `symbol` | panels des tenants | 1. Symbole actuel → ce gène. 2. Sinon, `prev_symbol` d'un seul gène → ce gène. 3. Sinon, en dernier recours, `alias_symbol` d'un seul gène → ce gène, si l'alias n'est ni le symbole actuel ni un ancien symbole d'un gène quelconque (même ambigu). 4. Sinon : pas de ligne. | `MYH16` → HGNC:31038 ; `A1BGAS` → A1BG-AS1 ; `FACD` (BRCA2 ou FANCD2) → pas de ligne ; `BRCC2` (alias de BRCA2 seul) → HGNC:1101 ; `FAD` (alias de BRCA2 et FANCD2) → pas de ligne |
 | `hgnc` | panels Orphanet et DDD | préfixe `HGNC:` ajouté s'il manque ; le gène s'il est encore présent, sinon on suit la fusion | `8957` (Orphanet) → HGNC:8957 ; `10458` → HGNC:24578 (DDI2) |
 
 - Un id non résolu (ambigu, gène retiré sans successeur ou scindé, inconnu) **n'est pas écrit dans la lookup** : la jointure de l'ETL (`LEFT JOIN`) donne null, sans erreur et sans deviner.
 - Clé primaire `(id_type, id)` : une jointure ne peut pas dupliquer une ligne.
+- `matched_by` dit comment l'id désigne le gène : `current` (id ou symbole porté par le gène dans la release courante), `previous` (ancien symbole, paire vue seulement dans une release passée, ou hgnc_id fusionné dans ce gène), `alias` (clé `symbol` seulement). Il sert à signaler les gènes trouvés par alias : un alias court peut être une faute de frappe ou une abréviation du labo (8 660 alias ont 4 caractères ou moins).
 - Jointure type côté ETL :
 
 ```sql
@@ -76,10 +77,10 @@ Le fichier passe par l'ODL (source `hgnc`, `UpdateMode.AUTO`), pas par un charge
 - **Rythme HGNC** observé dans les archives datées : ~1–2 publications/mois, en début de mois, irrégulier (ex. 12-01 et 12-04, 10-02 et 10-06, rien en novembre). L'hebdo couvre largement.
 - **Stratégie de version** : télécharger **la dernière archive mensuelle datée** (`hgnc/archive/archive/monthly/tsv/hgnc_complete_set_YYYY-MM-DD.txt`, trouvée par listing GCS, nouveau mode de découverte dans l'ODL ; le listing public répond sans authentification) plutôt que le fichier live :
   - version = la date → c'est aussi la date de release enregistrée ;
-  - URL immuable, gardée 365 j → rejouable ;
+  - URL immuable → rejouable. Les archives ne sont pas purgées : mensuelles depuis le 2021-03-01, trimestrielles depuis le 2020-07-01 ;
   - le `Last-Modified` du live (2026-12-04) = la dernière archive, donc rien n'est perdu.
 - **Fichier des retraits** : `withdrawn.txt` est cumulatif (tous les retraits depuis l'origine), il suffit de la dernière version. Archivé aussi par date (`withdrawn_YYYY-MM-DD.txt`), mais pas pour chaque date du complete set (rien au 2026-12-04) : on télécharge le fichier courant. Un retrait plus récent que le complete set chargé est sans effet, la règle regarde d'abord si le gène est encore dans `hgnc_v1`.
-- **Historique, rattrapage automatique** : chaque téléchargement `hgnc` dépose aussi le complete set de toutes les releases manquantes dans le brut, depuis le 2025-05-06 (release du cache VEP ; plus loin n'apporte rien) jusqu'à la version traitée. Un seul import suit, sur la version traitée : `hgnc_xref_v1` relit tous les dossiers déposés. Le premier run fait donc l'amorçage (33 releases au 2026-12-10, toutes avec les trois colonnes lues), les suivants comblent un trou laissé par une panne. Le paramètre `history_start` du DAG de téléchargement déplace le point de départ. `version` vide sur un run manuel = la dernière release.
+- **Historique, rattrapage automatique** : chaque téléchargement `hgnc` dépose aussi le complete set de toutes les releases manquantes dans le brut, depuis le 2021-03-01 (la plus ancienne archive mensuelle) jusqu'à la version traitée. Les données migrées de Qlin ont plus de 5 ans : leurs ids de gènes peuvent être antérieurs au cache VEP. Un seul import suit, sur la version traitée : `hgnc_xref_v1` relit les dossiers déposés jusqu'à cette version. Le premier run fait donc l'amorçage (75 releases au 2026-12-11, ~1,3 Go de brut, toutes avec les trois colonnes lues), les suivants comblent un trou laissé par une panne. Les dossiers du rattrapage ne contiennent que le complete set, sans `withdrawn.txt` : un import sans version prend le dossier le plus récent qui contient les deux fichiers. Plus loin que 2021-03 : les 3 archives trimestrielles (8 mois de plus, autre dossier à lister), puis l'historique Ensembl et NCBI, ticket à part. Le paramètre `history_start` du DAG de téléchargement déplace le point de départ. `version` vide sur un run manuel = la dernière release.
 - **Version ancienne à la main** : le tag `latest` suit la dernière version importée, pas la date la plus haute. Un run manuel avec une `version` ancienne remet `hgnc_v1` et la lookup sur cette release ; relancer ensuite sans version.
 
 **Périmètre** : deux repos, `radiant-open-datalake` (source, normalizer Spark, contrats `hgnc_v1`, `hgnc_withdrawn_v1` et `hgnc_xref_v1`, amorçage) puis l'ETL (`hgnc_gene_lookup`, QA). Composants Jira `opendatalake` et `etl`.
@@ -161,7 +162,11 @@ Le symbole ne sert plus que pour les **panels tenants** (symboles saisis par le 
 | Ancien symbole → 1 seul gène | 15 679 / 15 765 | résolu |
 | Ancien symbole → plusieurs gènes | 86 | null (ex. `FACD` → BRCA2 **ou** FANCD2) |
 | Ancien symbole = symbole actuel d'un autre gène | 230 | le symbole actuel gagne ; erreur indétectable si le panel date d'avant le renommage (ex. `AK3`, `ADCY3`, `ERF`) |
-| Alias = symbole actuel d'un autre gène | 477 | alias jamais utilisés |
+| Alias = symbole actuel ou ancien symbole d'un gène | 833 | l'alias est ignoré, le symbole gagne |
+| Alias porté par plusieurs gènes | 1 011 | null |
+| Alias porté par un seul gène | 41 654 / 43 498 | résolu en dernier recours, `matched_by` = `alias` |
+
+Les trois lignes sur les alias viennent de la revue de code (release du 2026-12-04), non recalculées ici. Stable dans le temps selon la même revue : depuis le 2025-05-06, aucun alias résolu n'a changé de gène ni n'est devenu le symbole d'un autre.
 
 D'une semaine à l'autre, un gène renommé passe de « symbole actuel » à « ancien symbole » et garde le même hgnc_id : pas de changement de résultat, sauf pour les cas ambigus ou réutilisés.
 
@@ -183,7 +188,7 @@ D'une semaine à l'autre, un gène renommé passe de « symbole actuel » à « 
 Le conteneur est en VEP 114.2 ; `vep_cache_version` vient de la config d'infra, supposé 114. Quand HGNC change l'ENSG d'un gène, l'ENSG écrit par VEP 114 n'est plus dans la release courante.
 
 - Depuis 2025-05-06 : 35 ENSG ont disparu de HGNC (21 pseudogènes, 11 ARN non codants, 3 codants : MYH16, RSC1A1, CCL3L1), dont 23 gènes toujours présents avec un ENSG réattribué. Croît de ~25–40 par an tant que le cache VEP ne bouge pas.
-- **Résolu par `hgnc_xref_v1`** : sur 4 releases, l'historique récupère 37 ENSG et 30 Entrez. Les 4 paires historiques en conflit (ENSG00000168255, Entrez 100874204, 105374880, 125775236) sont toutes des ids présents dans la release courante, donc résolus par la paire actuelle ; 3 pointaient vers un gène retiré depuis. Aucune vraie ambiguïté (id absent aujourd'hui, deux gènes vivants dans le passé) mesurée.
+- **Résolu par `hgnc_xref_v1`** : sur 4 releases, l'historique récupère 37 ENSG et 30 Entrez. Les 4 paires historiques en conflit (ENSG00000168255, Entrez 100874204, 105374880, 125775236) sont toutes des ids présents dans la release courante, donc résolus par la paire actuelle ; 3 pointaient vers un gène retiré depuis. Aucune vraie ambiguïté (id absent aujourd'hui, deux gènes vivants dans le passé) mesurée sur ces 4 releases ; non remesuré sur les 75 releases depuis le 2021-03-01, où un tel id n'aurait pas de ligne.
 - Reste ouvert : un ENSG de VEP 114 qu'aucune release HGNC n'a jamais associé à un gène → null (non mesuré).
 
 ### 5. Changement de format : échec silencieux un samedi
@@ -204,7 +209,7 @@ Mesuré sur la release courante :
 - 4 ENSG partagés par 2 gènes ; 86 prev_symbols et 1 099 alias partagés par plusieurs gènes.
 - 43 gènes protein-coding sans Ensembl ; 50 gènes sans ENSG ni Entrez.
 
-Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans l'ODL, à la construction de `hgnc_xref_v1`. La suite dbt ne lit que les tables StarRocks : elle contrôle `hgnc_gene_lookup` (clé unique, `id_type` connu, forme du `hgnc_id`, nombre de lignes par `id_type`).
+Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans l'ODL, à la construction de `hgnc_xref_v1`. La suite dbt ne lit que les tables StarRocks : elle contrôle `hgnc_gene_lookup` (clé unique, `id_type` et `matched_by` connus, forme du `hgnc_id`, nombre de lignes par `id_type`).
 
 ## Tâches
 
@@ -234,7 +239,7 @@ Ordre de mise en service : déployer 1, laisser passer un premier téléchargeme
 
   COSMIC n'a que le symbole (clé `symbol`). Les CNV trouvent leurs gènes par chevauchement de positions avec `ensembl_gene`, dont l'ENSG est disponible (clé `ensembl`). Formats DDD et HPO réels non vérifiés (probablement nombre seul, `NCBIGene:8192`). OMIM : entrées sans Entrez → null. QA possible : id et symbole d'une même source mènent au même hgnc_id.
 - **QA** : nombre de consequences avec `gene_id` et sans hgnc_id, par `source`, avec la liste des gènes codants.
-- **Hors scope, ticket à part si besoin** : avertir à l'upload d'un panel tenant (ancien symbole, ambigu) ; recherche de gènes par alias (portal, MCP).
+- **Hors scope, ticket à part si besoin** : avertir à l'upload d'un panel tenant (ancien symbole, ambigu, gène trouvé par alias d'après `matched_by`) ; recherche de gènes par alias (portal, MCP).
 
 ## Non vérifié
 
@@ -242,3 +247,4 @@ Ordre de mise en service : déployer 1, laisser passer un premier téléchargeme
 - Le rythme HGNC est déduit des noms d'archives, pas confirmé par leur doc.
 - La version du cache VEP en production (114 dans la config de test du pipeline). L'ODL n'épingle pas de release Ensembl : la version est saisie à la main, MANE 1.4 la lie à Ensembl 114.
 - Que les versions brutes de l'ODL ne sont jamais purgées en production (aucun code ne les supprime).
+- Le nombre d'ids menant à deux gènes sur l'historique 2021-03 à 2025-05, et les comptages d'alias de la revue.
