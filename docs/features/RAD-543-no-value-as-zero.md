@@ -26,7 +26,7 @@
 - **Filter:** on a marked field, the SQL reads the column with a default of 0. Every operator then behaves the same way, `not` included. No other field changes (AC3).
 - **Joined sources:** TOPMed and 1000 Genomes are read from their own tables through a left join, so a variant they never reported has no value, as with gnomAD. The same rule applies.
 - **Counts:** the list, the total count and the other facets' counts go through the same filter, so they hold the same variants (AC4).
-- **Unchanged:** the stored data, the values shown in the tables and on the variant page (still "no value", not 0), the minimum and maximum shown in a numeric facet, the API format.
+- **Unchanged:** the stored data, the values the API returns (the SNV occurrence list already returns 0 for a variant with no gnomAD value; the CNV lists and the variant page return no value), the minimum and maximum shown in a numeric facet, the API format.
 
 ### portal (frontend)
 
