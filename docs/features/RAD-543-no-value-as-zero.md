@@ -5,7 +5,7 @@
 - **Link:** [RAD-543](https://ferlab-crsj.atlassian.net/browse/RAD-543). It absorbs [RAD-542](https://ferlab-crsj.atlassian.net/browse/RAD-542), which is closed: with this plan, the API format does not change.
 - **Assigned reviewer:** to be assigned
 - **Status:** Draft
-- **Branch:** one per sub-task, named after its Jira sub-task (created once the plan is approved)
+- **Branch:** one per sub-task, named after its Jira sub-task: `feat/rad-659-no-value-as-zero` (portal backend, [RAD-659](https://ferlab-crsj.atlassian.net/browse/RAD-659)), then [RAD-660](https://ferlab-crsj.atlassian.net/browse/RAD-660) (portal frontend and Cypress) and [RAD-661](https://ferlab-crsj.atlassian.net/browse/RAD-661) (mcp)
 - **Acceptance criteria:** the criteria of RAD-542 and RAD-543 (read on 2026-12-14) describe a checkbox and an API option, which this plan drops. The criteria below replace them; RAD-543 is reworded to match once the plan is approved.
   - **AC1:** on a marked field, a filter whose range contains 0 (`<`, `<=`, `between 0 and x`) also returns the variants with no value.
   - **AC2:** on a marked field, a filter whose range excludes 0 (`>`, `between 0.001 and x`) returns the same variants as today.
@@ -21,7 +21,7 @@
 
 - **Field property:** a new property on the backend field definitions marks a field whose "no value" means 0. It sits next to the existing per-field properties, such as the one that sorts empty values last.
 - **Fields marked** (proposal; "absent" means "not observed in that population"):
-  - SNV, germline and somatic: `gnomad_af` (and its deprecated alias `gnomad_v3_af`), `topmed_af`, `thousand_genome_af`;
+  - SNV, germline and somatic: `gnomad_af`, `topmed_af`, `thousand_genome_af`;
   - CNV, germline and somatic: `gnomad_af`, `gnomad_sf`, `gnomad_sc`, `gnomad_ac`, `gnomad_sn`.
 - **Filter:** on a marked field, the SQL reads the column with a default of 0. Every operator then behaves the same way, `not` included. No other field changes (AC3).
 - **Joined sources:** TOPMed and 1000 Genomes are read from their own tables through a left join, so a variant they never reported has no value, as with gnomAD. The same rule applies.
@@ -33,6 +33,11 @@
 - **Tooltip** (proposal): each marked facet gets a tooltip through the existing facet tooltip translations, for example "Includes the variants absent from gnomAD". No component change.
 - **Cypress:** the expected counts of the filters on the marked fields change with the backend (for example the CNV counts with `gnomad_sf` and `gnomad_sc`). The specs are updated, and the expected tooltips of the marked facets are set.
 
+### mcp
+
+- **Guidance:** the occurrence tools (`prioritize_snv`, `case_cnv`) go through the portal API, so they get the new behaviour with no code change. Their docstring and the case agent's prompt say the opposite today ("`gnomad_af < 0.01` excludes variants absent from gnomAD"). Both are rewritten to say that a range containing 0 keeps those variants.
+- **Unchanged:** the direct SQL tool reads StarRocks, where a missing value stays NULL, so its "`IS NULL OR`" guidance stays right.
+
 ### Effect for the user
 
 - `gnomad_af < 0.01` returns more variants than today: the ones with a frequency under 1%, and the ones gnomAD never reported.
@@ -40,7 +45,7 @@
 - A user can no longer exclude the variants absent from gnomAD with a frequency filter alone (accepted, see Risks).
 - On CNV, gnomAD never matches a CNV of unknown type or an LOH, so `gnomad_sf < 0.01` keeps every one of them.
 - Saved queries with a filter on a marked field return more variants after the deploy, with no change to the query.
-- The MCP's occurrence tools go through the same filter and get the same behaviour. Its direct SQL tool does not.
+- The MCP's occurrence tools go through the same filter and get the same behaviour, and their guidance is updated. Its direct SQL tool does not change.
 - The scores (CADD, DANN, REVEL, SpliceAI, Exomiser) keep excluding the variants with no score: a missing score is not a score of 0.
 
 ## Modules impacted
@@ -50,6 +55,7 @@
 | portal (backend) | field definitions (germline SNV, somatic SNV, germline CNV, somatic CNV, gnomAD, TOPMed, 1000 Genomes), numeric filter | modified |
 | portal (frontend) | facet tooltip translations (EN/FR) | modified |
 | portal (Cypress) | expected counts of the frequency filters, expected facet tooltips | modified |
+| mcp | occurrence tools docstring, case agent prompt | modified |
 
 ## Tasks
 
@@ -57,13 +63,15 @@
 |---|---|---|---|---|---|
 | 1 | "No value" as 0 on the frequency fields | portal (backend) | Field property, filter, the marked fields, unit and integration tests | — | yes |
 | 2 | Tooltips and Cypress | portal (frontend, Cypress) | Tooltip translations of the marked facets, Cypress expected counts and tooltips | Task 1 | yes once task 1 is deployed |
+| 3 | MCP guidance | mcp | Occurrence tools docstring and case agent prompt: a range containing 0 keeps the variants with no value | Task 1 | yes once task 1 is deployed |
 
-Two sub-tasks of RAD-543: the backend change moves the Cypress expected counts, so the frontend and Cypress work has its own sub-task. No UX task: the tooltip reuses the existing facet tooltip. The tooltip text is reviewed by the clinical team in task 2, so no separate Labels task.
+Three sub-tasks of RAD-543: the backend change moves the Cypress expected counts and makes the MCP guidance wrong, so each has its own sub-task. No UX task: the tooltip reuses the existing facet tooltip. The tooltip text is reviewed by the clinical team in task 2, so no separate Labels task.
 
 ## Merge and rollout order
 
 1. portal backend: task 1. The filter results change as soon as it is deployed. Until task 2 is merged, the Cypress specs that check those counts fail.
 2. portal frontend and Cypress: task 2, right after task 1. Its expected counts match only a backend that has task 1.
+3. mcp: task 3, once task 1 is deployed. Before it, the agent steers users away from a frequency filter that now keeps the variants with no value.
 
 No migration, no backfill, no feature flag.
 
@@ -71,14 +79,21 @@ No migration, no backfill, no feature flag.
 
 ### portal (backend)
 
-- **AC1, AC2:** unit tests on a marked field for each range operator, and under a `not`.
-- **AC3:** unit test on an unmarked numeric field (a score): same SQL as today.
-- **AC1, AC4:** integration tests with fixture rows that have no value, on germline SNV `gnomad_af`, `topmed_af` and `thousand_genome_af` (both read from their own table), and on germline CNV `gnomad_sf`. They check the list, the total count and another facet's counts.
+- **AC1, AC2:** unit tests on the filter of a marked field, with `<` and with `between` under a `not`. Every operator goes through the same column expression.
+- **AC3:** the existing filter tests on unmarked fields keep their SQL.
+- **AC1, AC4:** integration tests with fixture rows that have no value:
+  - germline SNV `thousand_genome_af` (read from its own table through a left join): the list, the total count and another facet's counts, and the list when a consequence filter moves the whole filter into the join on the consequences;
+  - germline CNV `gnomad_af`: the list and the total count;
+  - somatic CNV `gnomad_ac`: an LOH with no gnomAD value is kept.
 
 ### portal (frontend)
 
 - **AC5:** the Cypress facet specs check the tooltip of each marked facet.
 - **AC1, AC4:** the Cypress count specs on the marked fields are updated to the new counts, checked on QA after task 1.
+
+### mcp
+
+- No automated test: no test pins the guidance text. Checked by reading, and by one agent question on the sandbox after task 1.
 
 ### QA (manual)
 
@@ -95,6 +110,7 @@ The tickets check no business risk. The behaviour changes below are intended; th
 | Saved queries return more variants after the deploy | Intended. The facet tooltip explains it |
 | QA logs the unknown or LOH CNVs kept by a gnomAD filter as a defect | Stated in this plan and in the reworded ticket |
 | The nightly Cypress run fails between the two merges | Task 2 merged right after task 1 |
+| The MCP agent gives wrong guidance on the frequency filters | Task 3, once task 1 is deployed |
 | The filter is slower on large cases | Measured on QA (see test strategy) |
 
 ## Frozen scope
@@ -107,7 +123,8 @@ The tickets check no business risk. The behaviour changes below are intended; th
 
 ### all
 
-- No change to the ETL, to the stored data or to the MCP code.
+- No change to the ETL or to the stored data.
+- No change to the MCP tools' code or parameters: only their guidance text.
 
 ## Open questions
 
