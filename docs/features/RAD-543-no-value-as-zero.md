@@ -1,0 +1,130 @@
+# RAD-543: Treat "no value" as 0 in the population frequency filters
+
+## Story
+
+- **Link:** [RAD-543](https://ferlab-crsj.atlassian.net/browse/RAD-543). It absorbs [RAD-542](https://ferlab-crsj.atlassian.net/browse/RAD-542), which is closed: with this plan, the API format does not change.
+- **Assigned reviewer:** to be assigned
+- **Status:** Draft
+- **Branch:** one per sub-task, named after its Jira sub-task (created once the plan is approved)
+- **Acceptance criteria:** the criteria of RAD-542 and RAD-543 (read on 2026-12-14) describe a checkbox and an API option, which this plan drops. The criteria below replace them; RAD-543 is reworded to match once the plan is approved.
+  - **AC1:** on a marked field, a filter whose range contains 0 (`<`, `<=`, `between 0 and x`) also returns the variants with no value.
+  - **AC2:** on a marked field, a filter whose range excludes 0 (`>`, `between 0.001 and x`) returns the same variants as today.
+  - **AC3:** the fields that are not marked return the same variants as today.
+  - **AC4:** the total count and the other facets' counts include the same variants as the list.
+  - **AC5:** the facet of each marked field has a tooltip saying that the variants with no value are included.
+
+## Chosen approach
+
+**Summary:** on a fixed list of population frequency fields, the backend filter reads "no value" as 0. A filter such as `gnomad_af < 0.01` then also returns the variants absent from gnomAD. The UI, the API format and the generated clients do not change. Agreed with the product team on 2026-12-14; the field list, the tooltip and leaving the scores out are proposals that this review confirms.
+
+### portal (backend)
+
+- **Field property:** a new property on the backend field definitions marks a field whose "no value" means 0. It sits next to the existing per-field properties, such as the one that sorts empty values last.
+- **Fields marked** (proposal; "absent" means "not observed in that population"):
+  - SNV, germline and somatic: `gnomad_af` (and its deprecated alias `gnomad_v3_af`), `topmed_af`, `thousand_genome_af`;
+  - CNV, germline and somatic: `gnomad_af`, `gnomad_sf`, `gnomad_sc`, `gnomad_ac`, `gnomad_sn`.
+- **Filter:** on a marked field, the SQL reads the column with a default of 0. Every operator then behaves the same way, `not` included. No other field changes (AC3).
+- **Joined sources:** TOPMed and 1000 Genomes are read from their own tables through a left join, so a variant they never reported has no value, as with gnomAD. The same rule applies.
+- **Counts:** the list, the total count and the other facets' counts go through the same filter, so they hold the same variants (AC4).
+- **Unchanged:** the stored data, the values shown in the tables and on the variant page (still "no value", not 0), the minimum and maximum shown in a numeric facet, the API format.
+
+### portal (frontend)
+
+- **Tooltip** (proposal): each marked facet gets a tooltip through the existing facet tooltip translations, for example "Includes the variants absent from gnomAD". No component change.
+- **Cypress:** the expected counts of the filters on the marked fields change with the backend (for example the CNV counts with `gnomad_sf` and `gnomad_sc`). The specs are updated, and the expected tooltips of the marked facets are set.
+
+### Effect for the user
+
+- `gnomad_af < 0.01` returns more variants than today: the ones with a frequency under 1%, and the ones gnomAD never reported.
+- `gnomad_af > 0.01` returns the same variants as today.
+- A user can no longer exclude the variants absent from gnomAD with a frequency filter alone (accepted, see Risks).
+- On CNV, gnomAD never matches a CNV of unknown type or an LOH, so `gnomad_sf < 0.01` keeps every one of them.
+- Saved queries with a filter on a marked field return more variants after the deploy, with no change to the query.
+- The MCP's occurrence tools go through the same filter and get the same behaviour. Its direct SQL tool does not.
+- The scores (CADD, DANN, REVEL, SpliceAI, Exomiser) keep excluding the variants with no score: a missing score is not a score of 0.
+
+## Modules impacted
+
+| Module | Area | Kind of change |
+|---|---|---|
+| portal (backend) | field definitions (germline SNV, somatic SNV, germline CNV, somatic CNV, gnomAD, TOPMed, 1000 Genomes), numeric filter | modified |
+| portal (frontend) | facet tooltip translations (EN/FR) | modified |
+| portal (Cypress) | expected counts of the frequency filters, expected facet tooltips | modified |
+
+## Tasks
+
+| # | Task | Component | Content | Depends on | Shippable alone? |
+|---|---|---|---|---|---|
+| 1 | "No value" as 0 on the frequency fields | portal (backend) | Field property, filter, the marked fields, unit and integration tests | — | yes |
+| 2 | Tooltips and Cypress | portal (frontend, Cypress) | Tooltip translations of the marked facets, Cypress expected counts and tooltips | Task 1 | yes once task 1 is deployed |
+
+Two sub-tasks of RAD-543: the backend change moves the Cypress expected counts, so the frontend and Cypress work has its own sub-task. No UX task: the tooltip reuses the existing facet tooltip. The tooltip text is reviewed by the clinical team in task 2, so no separate Labels task.
+
+## Merge and rollout order
+
+1. portal backend: task 1. The filter results change as soon as it is deployed. Until task 2 is merged, the Cypress specs that check those counts fail.
+2. portal frontend and Cypress: task 2, right after task 1. Its expected counts match only a backend that has task 1.
+
+No migration, no backfill, no feature flag.
+
+## Test strategy
+
+### portal (backend)
+
+- **AC1, AC2:** unit tests on a marked field for each range operator, and under a `not`.
+- **AC3:** unit test on an unmarked numeric field (a score): same SQL as today.
+- **AC1, AC4:** integration tests with fixture rows that have no value, on germline SNV `gnomad_af`, `topmed_af` and `thousand_genome_af` (both read from their own table), and on germline CNV `gnomad_sf`. They check the list, the total count and another facet's counts.
+
+### portal (frontend)
+
+- **AC5:** the Cypress facet specs check the tooltip of each marked facet.
+- **AC1, AC4:** the Cypress count specs on the marked fields are updated to the new counts, checked on QA after task 1.
+
+### QA (manual)
+
+- **AC1, AC4:** on QA, one germline SNV case, one somatic SNV case and one CNV case: with `gnomad_af < 0.01` (`gnomad_sf` on CNV), the count equals the count in the range plus the count with no gnomAD value.
+- **AC1:** the response time of a large WGS case with `gnomad_af < 0.01`, before and after. If it is slower, the filter can use an equivalent "or no value" condition instead; the result is the same.
+
+## Risks and coverage
+
+The tickets check no business risk. The behaviour changes below are intended; they are listed so that the reviewer accepts them.
+
+| Risk | How it is covered |
+|---|---|
+| A user can no longer exclude the variants absent from gnomAD with a frequency filter | Accepted by the product team (the absent variants may be rarer still). A separate ticket adds an option if needed |
+| Saved queries return more variants after the deploy | Intended. The facet tooltip explains it |
+| QA logs the unknown or LOH CNVs kept by a gnomAD filter as a defect | Stated in this plan and in the reworded ticket |
+| The nightly Cypress run fails between the two merges | Task 2 merged right after task 1 |
+| The filter is slower on large cases | Measured on QA (see test strategy) |
+
+## Frozen scope
+
+### portal (backend)
+
+- No option in the API to switch the behaviour per request.
+- No change to the scores and to the internal frequencies (already stored as 0 when there is no data).
+- The search criteria of the other searches (cases, sequencing) do not change.
+
+### all
+
+- No change to the ETL, to the stored data or to the MCP code.
+
+## Open questions
+
+None. Each proposal in **Chosen approach** is confirmed or changed in review.
+
+## Approval
+
+| | |
+|---|---|
+| Reviewer | to be assigned |
+| Date | … |
+| Plan review duration | … min |
+| Decision | Approved / Approved with adjustments / Rework needed |
+| Comments | … |
+
+## Deviation log
+
+| Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
+|---|---|---|---|
+| … | … | … | … |
