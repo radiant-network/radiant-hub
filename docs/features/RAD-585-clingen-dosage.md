@@ -47,7 +47,7 @@
 - **Order and gate:** the gene insert runs after `insert_hgnc_gene_lookup`. It is rebuilt when `clingen_dosage_gene_v1` or one of the HGNC sources moves. It is skipped when the ClinGen contract is held back, because there is no pre-contract table. The region insert uses the usual gate.
 - **Release:** both contracts enter `ICEBERG_OPEN_DATA_CONTRACT_MAPPING`, so `open_data_release` records them like every contract source. They are not added to the reannotation watch lists: nothing is denormalised, and the portal will compute the CNV score at read time.
 - **Weekly refresh:** every Saturday, `reannotate_open_data` triggers `import_open_data`, which reads the latest ClinGen version.
-- **QA (dbt):** sources for both tables. Tests on the score dictionary (`-1`, 0, 1, 2, 3, 30, 40, null), on the `hgnc_id` format, and on the two reference cases of the story: the MECP2 gene has TS 0 inside a TS 3 region, and the 22q11.2 DiGeorge region has HI 3.
+- **QA (dbt):** sources for both tables. Tests on the score dictionary (`-1`, 0, 1, 2, 3, 30, 40, null), on the `hgnc_id` format, and on the two reference cases of the story: the MECP2 gene has TS 0 inside a TS 3 region, and the 22q11.2 DiGeorge region (`ISCA-37446`, "22q11.2 recurrent (DGS) region") has HI 3.
 
 `clingen_dosage_gene`: primary key `ncbi_gene_id`, 1 bucket (~1.5 k rows).
 
@@ -92,7 +92,7 @@ No UX or Labels task: no user-visible text.
 ## Merge and rollout order
 
 1. opendatalake: task 1 merged and deployed. The daily discovery lands the first version; run the import by hand on QA to check it. Skipped → the ETL import fails on the missing Iceberg tables.
-2. etl: task 2, after RAD-584 is deployed. Run the init DAG (creates the two tables), then `import_open_data` with `force_import`. Skipped init → the inserts fail on the missing tables.
+2. etl: task 2, after RAD-584 is deployed. Run the init DAG (creates the two tables), then `import_open_data` without `force_import`: the two sources have no `open_data_release` row yet, so the gate loads them. Skipped init → the inserts fail on the missing tables.
 3. Same order on prod.
 
 No backfill: the tables are rebuilt whole at each import. No feature flag.
@@ -103,7 +103,7 @@ No backfill: the tables are rebuilt whole at each import. No feature flag.
 |---|---|
 | opendatalake | • Normalizer unit tests on the gene and region fixtures already in the ETL repo: one row per located gene and region, `chr` removed, `tbd` regions dropped and counted, `Not yet evaluated` → null and `0` → `0` (AC 1, 2, 3).<br>• Version parsing test on the header date. |
 | etl | • Integration test of the two inserts on the local stack: the HGNC join sets `hgnc_id` on a known gene and leaves it null on an unknown NCBI id (AC 4).<br>• Running the import twice gives the same row counts, and `open_data_release` has both sources (AC 6). |
-| QA (manual) | • dbt reference tests on QA data: MECP2 gene TS 0 with its Xq28 region TS 3, 22q11.2 DiGeorge region HI 3 (AC 5).<br>• Count of genes without `hgnc_id`, expected near 0. |
+| QA (manual) | • dbt reference tests on QA data: MECP2 gene TS 0 with its Xq28 region TS 3, 22q11.2 DiGeorge region `ISCA-37446` HI 3 (AC 5).<br>• Count of genes without `hgnc_id`, expected near 0. |
 
 ## Risks and coverage
 
