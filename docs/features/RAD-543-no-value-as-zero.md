@@ -11,7 +11,7 @@
   - **AC2:** on a marked field, a filter whose range excludes 0 (`>`, `between 0.001 and x`) returns the same variants as today.
   - **AC3:** the fields that are not marked return the same variants as today.
   - **AC4:** the total count and the other facets' counts include the same variants as the list.
-  - **AC5:** the facet of each marked field has a tooltip saying that the variants with no value are included.
+  - **AC5:** the facet of each marked field has a tooltip saying that a missing value counts as 0.
 
 ## Chosen approach
 
@@ -30,8 +30,8 @@
 
 ### portal (frontend)
 
-- **Tooltip** (proposal): each marked facet gets a tooltip through the existing facet tooltip translations, for example "Includes the variants absent from gnomAD". No component change.
-- **Cypress:** the expected counts of the filters on the marked fields change with the backend (for example the CNV counts with `gnomad_sf` and `gnomad_sc`). The specs are updated, and the expected tooltips of the marked facets are set.
+- **Tooltip** (proposal): each marked facet gets a tooltip through the existing facet tooltip translations, for example "Variants absent from gnomAD count as 0", and on CNV "CNVs with no gnomAD match count as 0, every CNLOH among them". It holds for every operator: a range above 0 excludes these variants. No component change.
+- **Cypress:** the expected counts of the filters on the marked fields change with the backend (the CNV counts with `gnomad_sf` and `gnomad_sc`; the SNV counts accept any number). The specs are updated.
 
 ### mcp
 
@@ -53,8 +53,8 @@
 | Module | Area | Kind of change |
 |---|---|---|
 | portal (backend) | field definitions (germline SNV, somatic SNV, germline CNV, somatic CNV, gnomAD, TOPMed, 1000 Genomes), numeric filter | modified |
-| portal (frontend) | facet tooltip translations (EN/FR) | modified |
-| portal (Cypress) | expected counts of the frequency filters, expected facet tooltips | modified |
+| portal (frontend) | facet tooltip translations (EN/FR), facet configuration test | modified |
+| portal (Cypress) | expected counts of the frequency filters | modified |
 | mcp | occurrence tools docstring, case agent prompt | modified |
 
 ## Tasks
@@ -62,7 +62,7 @@
 | # | Task | Component | Content | Depends on | Shippable alone? |
 |---|---|---|---|---|---|
 | 1 | "No value" as 0 on the frequency fields | portal (backend) | Field property, filter, the marked fields, unit and integration tests | — | yes |
-| 2 | Tooltips and Cypress | portal (frontend, Cypress) | Tooltip translations of the marked facets, Cypress expected counts and tooltips | Task 1 | yes once task 1 is deployed |
+| 2 | Tooltips and Cypress | portal (frontend, Cypress) | Tooltip translations of the marked facets and their configuration test, Cypress expected counts | Task 1 | yes once task 1 is deployed |
 | 3 | MCP guidance | mcp | Occurrence tools docstring and case agent prompt: a range containing 0 keeps the variants with no value | Task 1 | yes once task 1 is deployed |
 
 Three sub-tasks of RAD-543: the backend change moves the Cypress expected counts and makes the MCP guidance wrong, so each has its own sub-task. No UX task: the tooltip reuses the existing facet tooltip. The tooltip text is reviewed by the clinical team in task 2, so no separate Labels task.
@@ -88,7 +88,7 @@ No migration, no backfill, no feature flag.
 
 ### portal (frontend)
 
-- **AC5:** the Cypress facet specs check the tooltip of each marked facet.
+- **AC5:** the facet configuration test (Vitest) checks that each marked facet has a tooltip.
 - **AC1, AC4:** the Cypress count specs on the marked fields are updated to the new counts, checked on QA after task 1.
 
 ### mcp
