@@ -161,3 +161,180 @@ No feature flag. No backfill: each tenant gets the pairs of all its loaded cases
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
 | … | … | … | … |
+
+## Appendix: biology review
+
+The biology decisions of this plan, one per section, each with a question for the geneticist. The rule ids are those of the Story section. Reference genome: GRCh38.
+
+### 1. Pair on MANE transcripts, CNV on the CDS (P1, P2)
+
+- **Decision:**
+  - SNV: a consequence on a MANE Select or MANE Plus Clinical transcript of G.
+  - CNV: overlaps a CDS segment of one of these transcripts. A partial overlap is enough.
+  - A CNV on the UTRs, the promoter or an intron only: no pair. A gene with no MANE transcript: no pair.
+  - One pair per gene.
+- **Why the CDS, not the exons:** in a gene with one coding exon, the Ensembl exon phases cannot tell the coding exon from a UTR-only exon ([Ensembl Exon.pm](https://ensembl-hive.readthedocs.io/en/main/perl/Exon_8pm_source.html)).
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is it correct to ignore a CNV that removes only the promoter, the UTRs or an intron of G? Is MANE Select plus MANE Plus Clinical the right set of transcripts?
+
+### 2. Copy numbers that can pair (C1, C2)
+
+- **Decision:**
+
+  | Copy number | Position against G | Eligible |
+  |---|---|---|
+  | CN = 0 | any | no |
+  | CN = 1 | overlaps a MANE CDS | yes |
+  | CN ≥ 3 | one or two breakpoints in G | yes |
+  | CN ≥ 3 | contains all of G | no |
+  | no CN value | any | no |
+
+  Breakpoints: the called coordinates of the CNV.
+- **Why a gain that contains all of G is out:** in the ClinGen gain scoring, a haploinsufficient gene fully contained in a gain scores 0 (2H). Breakpoints inside the gene are scored as a possible loss of function (2I). Riggs et al. 2020, Supplementary Material 1: "A full extra copy of a haploinsufficient gene should not be presumed to be disease-causing unless it is specifically known to also be associated with a triplosensitive disorder", and "duplications with breakpoints entirely within a gene and not involving terminal exons can be deleterious because they can disrupt the reading frame or splicing" ([paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC7313390), [supplement](https://static-content.springer.com/esm/art%3A10.1038%2Fs41436-019-0686-8/MediaObjects/41436_2019_686_MOESM2_ESM.docx), [ClinGen CNV calculator](https://cnvcalc.clinicalgenome.org/cnvcalc/cnv-gain)).
+
+> [!IMPORTANT]
+> **Question for the geneticist:** must a CNV with no copy number value be excluded, and not treated as a deletion?
+
+### 3. A gain with one breakpoint in G never gets HC (T5a)
+
+- **Decision:**
+  - One breakpoint in G: eligible, but a trio pair in trans gets HC_CANDIDATE (gene disruption to check in IGV).
+  - Both breakpoints in G: a trio pair in trans can get HC (T5).
+- **Why:** a gain with one breakpoint in G usually leaves a complete copy of G. A gain with both breakpoints in G can break it: ClinGen gain criteria 2I against 2J/2K ([Riggs et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7313390)). Riggs 2020, [Supplementary Material 1](https://static-content.springer.com/esm/art%3A10.1038%2Fs41436-019-0686-8/MediaObjects/41436_2019_686_MOESM2_ESM.docx): "Partial-gene duplications including terminal coding exons, i.e., either the first or last exons, of any type of gene are also often not deleterious because functional gene structure may be preserved."
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is it right to keep a one-breakpoint gain as a candidate only, and to give HC to a gain in trans with both breakpoints in G?
+
+### 4. Both variants under 5 % in the cohort and in gnomAD (C3, C4, S2)
+
+- **Decision:**
+  - Cohort: < 5 % in the non-affected patients of the proband's experimental strategy (WGS or WXS).
+  - gnomAD: < 5 %. SNV: gnomAD. CNV: gnomAD-SV only (no gnomAD v4 exome CNV source).
+  - A missing frequency passes, like 0.
+  - The pairs are rebuilt at each import and at each gnomAD or SpliceAI refresh.
+- **Known limit (separate ticket):** the cohort count includes the proband's parents. In a small tenant, one carrier parent alone can reach 5 % and remove a true pair.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is 5 % the right cut-off, for both SNV and CNV? Is it acceptable that a variant absent from gnomAD passes? How urgent is it to exclude the parents from the cohort count?
+
+### 5. CNV frequency: two CNVs match by position and size, not by gene (C3, C4)
+
+- **Decision (unchanged from today):**
+  - Match: same chromosome, same class (gains together, losses together), overlap ≥ 80 % of each length.
+  - Same rule for the cohort and for gnomAD-SV. Several gnomAD-SV matches: the highest frequency is kept.
+  - Cohort count: patients with a PASS CNV that matches, over the patients with any CNV call.
+  - Ignored: the genes and exons hit, and the copy number (CN = 0 and CN = 1 are both losses).
+- **Why not exact breakpoints:** two samples rarely give the same breakpoints.
+- **Consequences of the rule:**
+  - A small deletion inside a large one does not match, even when both remove exons of G: the small one covers less than 80 % of the large one.
+  - Two similar deletions match, even when only one of them removes a coding exon.
+- **Options for "the same CNV":**
+
+  | Option | Two CNVs are the same when | Status |
+  |---|---|---|
+  | A. Reciprocal overlap 80 % | Same class, overlap ≥ 80 % of each length | Used today. Kept in this story. |
+  | B. Same gene | Same class, both overlap the MANE CDS of G | Not planned |
+  | C. Same MANE CDS exons | Same class, same CDS exons of G hit | Separate ticket |
+
+> [!IMPORTANT]
+> **Question for the geneticist:** for the cohort frequency of a CNV, must "the same CNV" mean option A, B or C? Must CN = 0 and CN = 1 count as the same event? Is 80 % reciprocal overlap a good threshold for gnomAD-SV?
+
+### 6. The SNV needs a retained VEP term or a SpliceAI score (S1)
+
+- **Decision:**
+  - The consequence on the MANE transcript has a retained [VEP](https://mart.ensembl.org/info/genome/variation/prediction/predicted_data.html) term, or a SpliceAI delta score > 0.2.
+  - Retained: every HIGH and MODERATE term, plus four LOW splice terms: `splice_region_variant`, `splice_donor_5th_base_variant`, `splice_donor_region_variant`, `splice_polypyrimidine_tract_variant`.
+  - A synonymous variant passes only with SpliceAI.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** please validate the list of retained terms. Is SpliceAI > 0.2 the right threshold?
+
+### 7. Sex chromosomes: no pair where the proband has one copy (X1)
+
+- **Decision:**
+  - Male or unknown sex: no chrX pair, except in PAR1 and PAR2 (fixed GRCh38 intervals from [Ensembl](https://mart.ensembl.org/info/genome/genebuild/human_PARS.html)).
+  - No pair on chrY, any sex: the reference keeps the PARs on chrX.
+  - 45,X: PASS CN = 1 calls cover ≥ 90 % of chrX. No chrX pair, PARs included.
+
+  | Proband | chrX PARs | Rest of chrX | chrY |
+  |---|---|---|---|
+  | Female | pairs | pairs | none |
+  | Male or unknown | pairs | none | none |
+  | 45,X | none | none | none |
+- **To check in QA:** DRAGEN calls a SNV in a male PAR as diploid.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is it correct to treat unknown sex like male? Is 90 % of chrX at CN = 1 a sound sign of 45,X? Must mosaic cases change this?
+
+### 8. Both calls pass the quality gate (Q1)
+
+- **Decision:**
+
+  | Call | Gate |
+  |---|---|
+  | SNV | GQ ≥ 20, PASS, alt reads ≥ 3 (the gate of the SNV frequencies) |
+  | CNV | PASS only (the gate of the CNV frequencies) |
+
+  No stricter CNV threshold in this story.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is DRAGEN's PASS enough for the CNV, or do you want a minimum quality or size for a pair?
+
+### 9. CNV source: slivar when it exists, DRAGEN otherwise
+
+- **Decision:**
+  - Use the slivar CNV set when the sequencing has one, else the DRAGEN set.
+  - Only slivar gives the parental origin of a CNV. With a DRAGEN-only CNV set, the pair has no trio phase: T3, HC_CANDIDATE.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is it right to handle a trio with no slivar CNV set as a solo case for the phase?
+
+### 10. Status: the first matching row wins (T1 to T6)
+
+- **Decision:**
+
+  | # | Condition | Status |
+  |---|---|---|
+  | T1 | Deletion CN = 1, SNV inside, VAF ≥ 0.9, HOM, depth ≥ 15, away from the breakpoints | HC |
+  | T2 | Deletion CN = 1, SNV inside, any other case | HC_CANDIDATE: VAF in IGV |
+  | T3 | No trio phase for both variants | HC_CANDIDATE: no trio |
+  | T4 | Trio: the SNV or the CNV is de novo | HC_CANDIDATE: phase in IGV |
+  | T5a | Trio, in trans, gain with one breakpoint in G | HC_CANDIDATE: disruption in IGV |
+  | T5 | Trio, inherited from different parents (in trans) | HC |
+  | T6 | Trio, inherited from the same parent (in cis) | not stored |
+
+  A doubtful case never gets HC. HC comes only from T1 and T5.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is this order right? T1 comes before the trio rows, so it gives HC even with no trio.
+
+### 11. HC without a trio: a HOM SNV inside a deletion (T1, T2)
+
+- **Decision:**
+  - HC only if: VAF ≥ 0.9, zygosity HOM, depth ≥ 15 reads, and the SNV outside the confidence intervals of the breakpoints.
+  - Otherwise T2, also when the VAF is missing or the zygosity is unknown.
+- **Why:** low depth, no VAF or a SNV near a breakpoint is a doubtful case.
+- **To check in QA:** DRAGEN calls a SNV inside a deletion as HOM.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** are depth ≥ 15 and VAF ≥ 0.9 the right thresholds? Is the confidence interval of the breakpoints a sufficient margin?
+
+### 12. Trio phase: trans is HC, any doubt is a candidate (T3 to T6)
+
+- **Decision:**
+  - Trio phase only when both the SNV and the CNV have a parental origin.
+  - `AMBIGUOUS`, `POSSIBLE_*`, `UNKNOWN` or `BOTH`: HC_CANDIDATE, phase to check in IGV.
+  - Cis pairs: not stored.
+- **Assumption:** T5 trusts the declared pedigree. A sample swap or false paternity gives a false HC. No kinship check in this story.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** is HC in trans acceptable with no kinship check? Must a cis pair be hidden, or kept with a "cis" status?
+
+### 13. Open: where does G begin and end? (C1, C2, T5a)
+
+- **Option A, the whole gene:** UTRs and introns included. A breakpoint in an intron is inside G.
+- **Option B, the MANE CDS:** the same edges as P2.
+
+> [!IMPORTANT]
+> **Question for the geneticist:** which edges for the breakpoint rules: the whole gene or the MANE CDS? (Open question "Edges of G" above.)
