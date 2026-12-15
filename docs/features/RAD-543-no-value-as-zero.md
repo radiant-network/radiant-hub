@@ -43,7 +43,7 @@
 - `gnomad_af < 0.01` returns more variants than today: the ones with a frequency under 1%, and the ones gnomAD never reported.
 - `gnomad_af > 0.01` returns the same variants as today.
 - A user can no longer exclude the variants absent from gnomAD with a frequency filter alone (accepted, see Risks).
-- On CNV, gnomAD never matches a CNV of unknown type or an LOH, so `gnomad_sf < 0.01` keeps every one of them.
+- On CNV, gnomAD never matches a CNLOH or a CNV of unknown type, so `gnomad_sf < 0.01` keeps every one of them. A GAINLOH is matched as a gain, like a GAIN.
 - Saved queries with a filter on a marked field return more variants after the deploy, with no change to the query.
 - The MCP's occurrence tools go through the same filter and get the same behaviour, and their guidance is updated. Its direct SQL tool does not change.
 - The scores (CADD, DANN, REVEL, SpliceAI, Exomiser) keep excluding the variants with no score: a missing score is not a score of 0.
@@ -108,7 +108,7 @@ The tickets check no business risk. The behaviour changes below are intended; th
 |---|---|
 | A user can no longer exclude the variants absent from gnomAD with a frequency filter | Accepted by the product team (the absent variants may be rarer still). A separate ticket adds an option if needed |
 | Saved queries return more variants after the deploy | Intended. The facet tooltip explains it |
-| QA logs the unknown or LOH CNVs kept by a gnomAD filter as a defect | Stated in this plan and in the reworded ticket |
+| QA logs the CNLOH or unknown-type CNVs kept by a gnomAD filter as a defect | Stated in this plan and in the reworded ticket |
 | The nightly Cypress run fails between the two merges | Task 2 merged right after task 1 |
 | The MCP agent gives wrong guidance on the frequency filters | Task 3, once task 1 is deployed |
 | The filter is slower on large cases | Measured on QA (see test strategy) |
