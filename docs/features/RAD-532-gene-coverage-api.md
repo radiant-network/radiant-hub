@@ -3,10 +3,10 @@
 ## Story
 
 - **Link:** [RAD-532](https://ferlab-crsj.atlassian.net/browse/RAD-532)
-- **Assigned reviewer:** Karl Ritchie, gaelle
+- **Assigned reviewer:** Karl Ritchie
 - **Status:** Draft
 - **Branch:** `feat/rad-532-gene-coverage-api` (hub, portal)
-- **Acceptance criteria** (rewrite of 2026-12-15 from gaelle's comments of 2026-12-03 and 2026-12-11, to paste into the ticket):
+- **Acceptance criteria** (based on the comments):
   - **AC1:** the list returns one page of genes (at most 200) and the filtered total; each gene has its symbol, Ensembl ID, size, mean depth, % of bases at each depth from 5x to 1000x, and its status.
   - **AC2:** a gene with no symbol is returned under its Ensembl ID.
   - **AC3:** the request gives a depth D and a completeness C; omitted, they take the case type's defaults (germline: 30x, 98%); a value outside the offered lists gets a 400.
@@ -28,13 +28,13 @@
 
 ## Chosen approach
 
-**Summary:** five new read routes in the portal API compute each gene's status in StarRocks from `gene_coverage`, the per-tenant table the ETL already fills (RAD-369), with the limits hardcoded in the API and returned to the UI.
+**Summary:** five new read routes in the portal API compute each gene's status in StarRocks from `gene_coverage`, the per-tenant table the ETL already fills (RAD-315, loaded since RAD-369), with the limits hardcoded in the API and returned to the UI.
 
 ### portal (backend)
 
 - **Routes:** `POST /{tenant}/cases/{case_id}/{seq_id}/gene_coverage/list`, `…/summary`, `…/export`, `…/match`, and `GET …/panels`. Case and sample go in the path, as for the occurrence routes and the existing case-and-sample tasks route. No task in the path: the API picks the alignment.
 - **Access:** action `can_search_case`, as for the occurrences. Each route checks that the sample belongs to the case (404 otherwise), as the CNV profile route does.
-- **Body:** the usual list body (`search_criteria` without SQON, `sort`, `limit`, `page_index`) plus `criteria: { depth, completeness }`. The summary and the panels ignore paging; the export ignores paging and takes the selection as a list of genes.
+- **Body:** the usual list body (`search_criteria` without SQON, `sort`, `limit`, `page_index`) plus `criteria: { depth, completeness }`. The summary ignores paging; the export ignores paging and takes the selection as a list of genes. The panels route takes no body.
 - **Data:** first reader of `gene_coverage`. Reads run as the caller, as for every tenant route; the tenant's table policy already covers every table of the tenant database, so no Ranger change.
 - **Which alignment:** `gene_coverage` holds one set per current alignment of a sample. The API keeps the alignment that matches the sample's histology: a tumoral sample takes `alignment_somatic_variant_calling`, any other sample `alignment_germline_variant_calling`. The normal of a tumor-normal case is aligned as germline, so a rule by case type would find nothing for it. The type comes from the tenant's task, sequencing and sample views; the shared pipeline views stay closed to users.
 - **Newest alignment (AC16):** held by the ETL, which replaces a sample's coverage at each re-alignment. The API adds nothing.
@@ -95,9 +95,7 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 
 | Risk (from the story) | How it is covered |
 |---|---|
-| Patient data: coverage belongs to a patient sample | Every route checks the tenant action and the case-sample link, and reads as the caller under Ranger |
-| Genomic formats: % stored as floats; a gene exactly at a limit must get the right status | The rounding decision (open questions) and fixtures at 95% and 97.96% |
-| Clinical rules: the limits decide which genes a counselor reviews | Limits in one place, returned to the UI, tested on the example set, values from the counselors |
+| Clinical rules: the limits decide which genes a counselor reviews | Values from the counselors, hardcoded in one place and returned to the UI; tests on the example set, with genes exactly at 95% and at 97.96% for the rounding |
 
 ## Frozen scope
 
@@ -149,7 +147,7 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 
 | | |
 |---|---|
-| Reviewer | Karl Ritchie, gaelle |
+| Reviewer | Karl Ritchie |
 | Date | … |
 | Plan review duration | … min |
 | Decision | … |
