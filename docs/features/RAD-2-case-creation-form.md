@@ -65,7 +65,7 @@
   2. else, a health insurance number is given and a person of the tenant has the same number and date of birth: a new patient is linked to that person, with the typed vital status; the typed names and sex are ignored;
   3. else, a new person and a new patient are created from the typed fields (vital status `alive` by default, which the user can set to `deceased`, as for a fetus).
 
-  The response is the same in every case, so the form never reveals whether a number exists in the tenant. `patient_jhn_key` is dropped, not moved: two persons may share a number (a typo, or a mismatched date of birth), and the admin page lists them as candidate duplicates. No identifier type (RAD-523).
+  The response is the same in every case, so the form never reveals whether a number exists in the tenant. For now, nothing updates a person, which other organizations may share (see Open questions): a patient update (`PUT /patients/batch`) changes the patient's own fields only (vital status, identifier type), and the PATIENT-002 warning names the identity field that differs, never its values. `patient_jhn_key` is dropped, not moved: two persons may share a number (a typo, or a mismatched date of birth), and the admin page lists them as candidate duplicates. No identifier type (RAD-523).
 - **Ordering organization:** the proband's organization. **Diagnostic lab:** chosen in the form among the labs of the analysis.
 - **Study and identifier (RAD-521):** the study is optional. `submitter_case_id` is set at creation to the case id behind a fixed prefix (prefix to choose), so it never collides with the identifier of a batch case, and shown on the confirmation screen. The lab's LIMS names the case by it to attach the sequencing through the batch PATCH, with `can_ingest_data`.
 - **Case members (RAD-522):** the batch never sends `is_sequenced`. Created by batch: true for the postnatal proband and the fetus, false for the mother of a prenatal case and the other relatives. Created by the postnatal form: a relative ticked « Inclure dans l'analyse génétique » becomes a patient of the case with `is_sequenced` true, as the proband, so a trio is a family case from its creation. In both paths, true once a sequencing of theirs reaches the case. The prenatal form sets its own rule (RAD-606): there the mother is the proband, so a patient, but not necessarily sequenced.
@@ -103,7 +103,7 @@
 
 | Module | Area | Kind of change |
 |---|---|---|
-| etl | `hpo_term` and `mondo_term` `parents`; study rename, PATCH key and `no_project_code`; seeds | modified |
+| etl | `hpo_term` and `mondo_term` `parents`; study rename, PATCH key and `no_project_code`; the patient's sex read from `person`; seeds | modified |
 | portal (backend) | case creation endpoint, shared validation, patient lookup, `person` entity and matching, drafts, analysis catalog, term endpoints, study rename, `is_sequenced`, `family_history` columns, identifier type removal, `can_create_case`, swagger and generated clients | new / modified |
 | portal (frontend) | case creation page, drafts list, catalog admin page, HPO and MONDO tree browser, study labels, not-sequenced members, reported relatives on the clinical card, neutral health insurance number label | new / modified |
 | portal (cypress) | creation journey, catalog admin, patient lookup, batch specs touched by the study rename and the identifier type | new / modified |
@@ -124,7 +124,7 @@
 | 9 | Patient lookup | RAD-528 | portal (backend) + cypress | — | yes |
 | 17 | `can_create_case` action and `prescriber` role | RAD-577 | portal (backend) | — | yes |
 | 10 | Share the case and patient validation | RAD-534 | portal (backend) | — | yes (no behaviour change) |
-| 18 | `person` entity and silent matching | RAD-588 | portal (backend) + mcp | 10 | yes, with `refresh-tenants` after the migration |
+| 18 | `person` entity and silent matching | RAD-588 | portal (backend) + etl + mcp | 10 | no: the portal (RAD-636) and the ETL (RAD-637) ship together; the MCP only checks (RAD-638) |
 | 11 | Case creation endpoint, possible prescribers | RAD-534 | portal (backend) + cypress | 3, 5, 6, 7, 8, 9, 10, 17, 18 | yes (no client yet) |
 | 12 | Case drafts | RAD-535 | portal + cypress | 11 | yes |
 | 16 | `draft` case status removed | RAD-533 | portal + etl + cypress | data check | yes |
@@ -137,7 +137,11 @@
 2. **Study (task 5):** check the existing data first (no `submitter_case_id` twice in a tenant). Then the portal migration, the ETL and the MCP in the same release.
 3. **Identifier type (task 7):** run `refresh-tenants` after the migration, or the tenant `patient` views fail.
 4. **RAD-338, then task 8.**
-5. **Portal backend:** tasks 2, 3, 6, 9, 10, then 18 (run `refresh-tenants` after its migration; warn the LIMS integrators that a health insurance number already used is no longer rejected), then 11 and 12.
+5. **Portal backend:** tasks 2, 3, 6, 9, 10, then 18, then 11 and 12. Task 18 and its ETL part ship in one window, with no `refresh-tenants`:
+   - pause `radiant-case-scheduler`, then deploy the portal API, worker and toolbox together: the API startup migrates and rebuilds the tenant views, while a `refresh-tenants` run with an older toolbox would rebuild them without `person`;
+   - deploy the ETL, re-create `case_member` and `importable_task` (upgrade note RAD-637), then unpause the scheduler;
+   - roll no portal image back past the migration;
+   - warn the LIMS integrators of the batch changes (Frozen scope, portal backend).
 6. **Fill the analysis catalog** of each tenant, labs included. Until then, no analysis derives its type.
 7. **Run `refresh-tenants`** to seed the `prescriber` role in each tenant, then grant it to the prescribers at their organizations (QLIN: see RAD-303). Without it nobody sees the form.
 8. **Portal frontend:** tasks 4 and 15, after the backend.
@@ -199,7 +203,7 @@ No feature flag: the form and the admin page show only to users holding their ac
 
 ### portal (backend)
 
-- The batch endpoints and their validation keep their behaviour, except the study rename (RAD-521), the identifier type (RAD-523), the `draft` status (RAD-533) and a health insurance number already used, no longer rejected (RAD-588).
+- The batch endpoints and their validation keep their behaviour, except the study rename (RAD-521), the identifier type (RAD-523), the `draft` status (RAD-533) and, for RAD-588, a health insurance number already used, no longer rejected, a patient update that leaves the identity unchanged, and PATIENT-002 messages without the stored values.
 - An existing patient is not updated by the form, even when the typed fields differ.
 - No lookup by health insurance number.
 - No admin page to correct persons and patients, merge duplicate persons or list candidate duplicates, with PHI restrictions and audit: a later story (outside RAD-588).
@@ -209,6 +213,7 @@ No feature flag: the form and the admin page show only to users holding their ac
 ### portal (backend)
 
 - **`submitter_case_id` prefix:** which prefix (the ETL's `familyId` uses `CA`). It must not match the identifiers that batch clients already send.
+- **Identity updates:** for now nothing updates a person, and the form updates no existing patient. How to correct an identity, and who may, without showing an organization what another one stored, is still to agree on.
 
 ### story / product
 
@@ -229,4 +234,5 @@ No feature flag: the form and the admin page show only to users holding their ac
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| … | … | … | … |
+| 2026-12-10 | Task 18: the ETL reads `patient.sex_code` (views `case_member` and `importable_task`, the somatic QC queries). It must read the sex from `person`, in the same window as the portal migration. | [RAD-637](https://ferlab-crsj.atlassian.net/browse/RAD-637) | — |
+| 2026-12-11 | Task 18: a patient update must not write a person that other organizations may share, and PATIENT-002 must not quote their values. `PUT /patients/batch` ignores the identity fields until the update rule is agreed (Open questions). | — | Céline Pelletier, review of radiant-portal#2149, 2026-12-15 |
