@@ -176,7 +176,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **Why the CDS, not the exons:** in a gene with one coding exon, the Ensembl exon phases cannot tell the coding exon from a UTR-only exon ([Ensembl Exon.pm](https://ensembl-hive.readthedocs.io/en/main/perl/Exon_8pm_source.html)).
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is it correct to ignore a CNV that removes only the promoter, the UTRs or an intron of G? Is MANE Select plus MANE Plus Clinical the right set of transcripts?
+> **Question for the geneticist:** we pair a CNV only when it overlaps the MANE CDS of G. Should a CNV that removes only the promoter, the UTRs or an intron of G also pair? Is MANE Select plus MANE Plus Clinical the right set of transcripts?
 
 ### 2. Copy numbers that can pair (C1, C2)
 
@@ -191,11 +191,8 @@ The biology decisions of this plan, one per section, each with a question for th
   | no CN value | any | no |
 
   Breakpoints: the called coordinates of the CNV.
+- **No CN value:** a safeguard only. On 2026-12-15, no germline CNV occurrence with a NULL `cn` was found in any environment, and the CNV post-processing pipeline keeps only the proband's own calls, which have a CN.
 - **Why a gain that contains all of G is out:** in the ClinGen gain scoring, a haploinsufficient gene fully contained in a gain scores 0 (2H). Breakpoints inside the gene are scored as a possible loss of function (2I). Riggs et al. 2020, Supplementary Material 1: "A full extra copy of a haploinsufficient gene should not be presumed to be disease-causing unless it is specifically known to also be associated with a triplosensitive disorder", and "duplications with breakpoints entirely within a gene and not involving terminal exons can be deleterious because they can disrupt the reading frame or splicing" ([paper](https://pmc.ncbi.nlm.nih.gov/articles/PMC7313390), [supplement](https://static-content.springer.com/esm/art%3A10.1038%2Fs41436-019-0686-8/MediaObjects/41436_2019_686_MOESM2_ESM.docx), [ClinGen CNV calculator](https://cnvcalc.clinicalgenome.org/cnvcalc/cnv-gain)).
-
-> [!IMPORTANT]
-> **Question for the geneticist:** must a CNV with no copy number value be excluded, and not treated as a deletion?
-
 ### 3. A gain with one breakpoint in G never gets HC (T5a)
 
 - **Decision:**
@@ -204,7 +201,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **Why:** a gain with one breakpoint in G usually leaves a complete copy of G. A gain with both breakpoints in G can break it: ClinGen gain criteria 2I against 2J/2K ([Riggs et al. 2020](https://pmc.ncbi.nlm.nih.gov/articles/PMC7313390)). Riggs 2020, [Supplementary Material 1](https://static-content.springer.com/esm/art%3A10.1038%2Fs41436-019-0686-8/MediaObjects/41436_2019_686_MOESM2_ESM.docx): "Partial-gene duplications including terminal coding exons, i.e., either the first or last exons, of any type of gene are also often not deleterious because functional gene structure may be preserved."
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is it right to keep a one-breakpoint gain as a candidate only, and to give HC to a gain in trans with both breakpoints in G?
+> **Question for the geneticist:** is HC_CANDIDATE the right status for a gain in trans with one breakpoint in G, and HC the right status for a gain in trans with both breakpoints in G?
 
 ### 4. Both variants under 5 % in the cohort and in gnomAD (C3, C4, S2)
 
@@ -216,7 +213,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **Known limit (separate ticket):** the cohort count includes the proband's parents. In a small tenant, one carrier parent alone can reach 5 % and remove a true pair.
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is 5 % the right cut-off, for both SNV and CNV? Is it acceptable that a variant absent from gnomAD passes? How urgent is it to exclude the parents from the cohort count?
+> **Question for the geneticist:** is 5 % the right cut-off, for both SNV and CNV? We treat a missing gnomAD frequency as 0, so the variant passes: is that right? How urgent is it to remove the proband's parents from the cohort count?
 
 ### 5. CNV frequency: two CNVs match by position and size, not by gene (C3, C4)
 
@@ -265,7 +262,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **To check in QA:** DRAGEN calls a SNV in a male PAR as diploid.
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is it correct to treat unknown sex like male? Is 90 % of chrX at CN = 1 a sound sign of 45,X? Must mosaic cases change this?
+> **Question for the geneticist:** is it correct to treat unknown sex like male? Is 90 % of chrX at CN = 1 a sound sign of 45,X?
 
 ### 8. Both calls pass the quality gate (Q1)
 
@@ -286,9 +283,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **Decision:**
   - Use the slivar CNV set when the sequencing has one, else the DRAGEN set.
   - Only slivar gives the parental origin of a CNV. With a DRAGEN-only CNV set, the pair has no trio phase: T3, HC_CANDIDATE.
-
-> [!IMPORTANT]
-> **Question for the geneticist:** is it right to handle a trio with no slivar CNV set as a solo case for the phase?
+- **When it happens:** only when the CNV post-processing pipeline excludes or has not yet run the case (for example a member with a non-DRAGEN alignment, or mixed experimental strategies). The result is never a false HC, so no geneticist question.
 
 ### 10. Status: the first matching row wins (T1 to T6)
 
@@ -307,7 +302,7 @@ The biology decisions of this plan, one per section, each with a question for th
   A doubtful case never gets HC. HC comes only from T1 and T5.
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is this order right? T1 comes before the trio rows, so it gives HC even with no trio.
+> **Question for the geneticist:** is this order of the rows right?
 
 ### 11. HC without a trio: a HOM SNV inside a deletion (T1, T2)
 
@@ -315,10 +310,18 @@ The biology decisions of this plan, one per section, each with a question for th
   - HC only if: VAF ≥ 0.9, zygosity HOM, depth ≥ 15 reads, and the SNV outside the confidence intervals of the breakpoints.
   - Otherwise T2, also when the VAF is missing or the zygosity is unknown.
 - **Why:** low depth, no VAF or a SNV near a breakpoint is a doubtful case.
+- **Why VAF ≥ 0.9 and not VAF = 1:** a SNV on a single copy still shows a few reference reads. Data of 2026-12-16, SNVs that pass the filter with depth ≥ 15:
+
+  | Group | Count | VAF = 1 | 0.9 ≤ VAF < 1 | 0.8 ≤ VAF < 0.9 | VAF < 0.8 |
+  |---|---|---|---|---|---|
+  | HOM inside a CN = 1 deletion (the T1 group) | 54,624 | 88.9 % | 5.8 % | 2.6 % | 2.6 % |
+  | Haploid call (male chrX or chrY) | 302,270 | 86.2 % | 8.9 % | 2.7 % | 2.1 % |
+
+  VAF = 1 would move 5.8 % of the T1 group to T2. A cut-off of 0.8 would give HC to only 2.6 % more. The HOM zygosity condition already excludes the het calls.
 - **To check in QA:** DRAGEN calls a SNV inside a deletion as HOM.
 
 > [!IMPORTANT]
-> **Question for the geneticist:** are depth ≥ 15 and VAF ≥ 0.9 the right thresholds? Is the confidence interval of the breakpoints a sufficient margin?
+> **Question for the geneticist:** T1 comes before the trio rows, so it also gives HC to a solo case. Is that acceptable? Are depth ≥ 15 and VAF ≥ 0.9 the right thresholds? Is the confidence interval of the breakpoints a sufficient margin?
 
 ### 12. Trio phase: trans is HC, any doubt is a candidate (T3 to T6)
 
@@ -329,7 +332,7 @@ The biology decisions of this plan, one per section, each with a question for th
 - **Assumption:** T5 trusts the declared pedigree. A sample swap or false paternity gives a false HC. No kinship check in this story.
 
 > [!IMPORTANT]
-> **Question for the geneticist:** is HC in trans acceptable with no kinship check? Must a cis pair be hidden, or kept with a "cis" status?
+> **Question for the geneticist:** T5 trusts the declared pedigree. Is HC in trans acceptable on that basis? We drop the cis pairs. Should we keep them with a "cis" status instead?
 
 ### 13. Open: where does G begin and end? (C1, C2, T5a)
 
