@@ -43,6 +43,7 @@
 - **Rule:** one hardcoded rule per case type: offered depths (5 to 1000x) and completenesses (100, 98, 95, 90%), defaults, warning floor, unmappable limits, status order. The summary returns it, so the UI holds no limit.
 - **Somatic rule (AC5):** its own constants, set to the germline values. Somatic stays in this story. When the counselors give the somatic values (default depth, default completeness, warning floor, unmappable limits), only these constants change: no change to the routes or the UI. Decided on 2026-12-15 in the spec review.
 - **Status in StarRocks:** filter, counts and worst-first sort run on ~20,000 genes with server-side paging, so the status is a SQL expression built from the rule, never computed after the read. The depth column is chosen from the validated depth only.
+- **Cell colours of "show all depths":** the list returns `status_by_depth` for each gene: the same rule applied at each depth up to D, with no value above D or for an unmappable gene, as in the prototype. The rule and the rounding stay in the API.
 - **Values:** `coverage_*x` hold fractions stored as `FLOAT`. The API multiplies them by 100, then rounds, and returns % from 0 to 100. A `FLOAT` reads a limit value back just under it (0.95 → 94.9999988, 0.90 → 89.9999976), so the comparison must run on the rounded value. Rounding mode: not decided yet (see open questions).
 - **Panels (AC12):** the tenant gene panel materialized view that the variant filters already use, joined on the symbol.
 - **Match (AC13):** an entry matches the symbol or the Ensembl ID of a gene of this sample, case ignored. Aliases are out of scope.
@@ -98,7 +99,7 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 | Risk (from the story) | How it is covered |
 |---|---|
 | Clinical rules: the limits decide which genes a counselor reviews | Values from the counselors, hardcoded in one place and returned to the UI; tests on the example set, with genes exactly at 95% and at 97.96% for the rounding |
-| Clinical rules, somatic: the germline limits apply to somatic samples until the counselors give theirs; tumor samples are usually sequenced deeper, so almost every gene will be pass | Known and accepted on 2026-12-15; the counselors are told in the ticket; the somatic constants change alone once the values are known |
+| Clinical rules, somatic: the germline limits apply to somatic samples until the counselors give theirs | Known and accepted on 2026-12-15; the somatic constants change alone once the values are known |
 
 ## Frozen scope
 
@@ -121,15 +122,13 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 ### story / product
 
 - **Rounding before the status:** the UI shows one decimal, so a gene at 97.96% shows "98.0". Compared unrounded, it would be warning at C = 98% while it shows 98.0, and a gene stored at exactly 95% would read 94.9999988 and fail. Proposal: round to one decimal, then compare; the API returns the rounded value, so the screen, the CSV and the status agree. The leniency, 0.05 point at most, is one base or less for a gene of up to 2,000 coding bases. See options.
-- **Completeness below the warning floor:** at C = 90%, a gene at 93.4% is pass (pass is checked before the 95% floor). Intended?
 - **Place of unmappable in the default sort (AC11):** waiting for the PM in RAD-646. The summary returns the order, so the answer changes a constant only. Proposal: the prototype's order (fail, warning, unmappable, pass).
 - **CSV columns (AC14):** open in RAD-650. Proposal: gene, Ensembl ID, size, mean depth, % at the 10 depths, status, D and C used.
 
 ### portal (backend)
 
-- **Readings of gaelle's comments to confirm:** AC8 (the summary ignores the status pills), AC10 (filters combine), N of a panel ignores the other filters.
+- **Panel counts (AC12):** N ignores the other filters. Proposal: yes, to confirm with gaelle.
 - **Alignment choice (Jeremy):** does the normal of a tumor-normal case always get a germline alignment? Can one sample get both alignment types? Can any other task type write a coverage file? Is the histology `tumoral`, `normal`, or empty for a germline sample?
-- **Cell colours of "show all depths":** see options.
 - **`gene_coverage` migration on QA:** confirm it ran.
 
 ## Options considered
@@ -138,8 +137,6 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 |---|---|---|---|---|---|
 | Rounding | B1 | Round to one decimal, then compare; the API returns the rounded value (proposal: status matches the value shown) | Status, screen and CSV agree; usual reading (97.96 → 98.0); a limit value read back from `FLOAT` returns to the limit (94.9999988 → 95.0) | A gene up to 0.05 point under C is pass; at C = 100%, a gene of over 2,000 coding bases with one base under D shows 100.0 and is pass | S |
 | Rounding | B2 | Truncate to one decimal, then compare; the API returns the truncated value | Never overstates coverage | Unusual reading (97.96 → 97.9, 99.99 → 99.9); a gene stored at exactly 95% reads 94.9999988, shows 94.9 and fails (same at 90%) | S |
-| Cell colours | C1 | The API returns a status per depth up to D (preliminary lean: rule in one place) | One rule, one rounding | Slightly larger response | S |
-| Cell colours | C2 | The UI computes them from the summary's rule | Smaller response | Rule and rounding written twice | S |
 
 ## Approval
 
