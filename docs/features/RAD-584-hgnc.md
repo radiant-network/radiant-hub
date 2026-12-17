@@ -52,7 +52,7 @@ Règle appliquée **une fois**, à la construction de la lookup : pour chaque id
 | `ensembl` | `snv_consequence` (lignes Ensembl) | 1. ENSG dans la release courante → son gène. 2. Sinon, paire historique menant à **un seul** gène : ce gène s'il est encore présent, sinon on suit la fusion. 3. Sinon : pas de ligne. | ENSG00000293560 → HGNC:31038 (MYH16) ; ENSG00000002079 → HGNC:31038 par l'historique ; ENSG00000215695 → HGNC:10458 (RSC1A1, fusionné) → HGNC:24578 (DDI2) ; ENSG00000230417, deux gènes aujourd'hui → pas de ligne |
 | `entrez` | `snv_consequence` (lignes RefSeq), panels OMIM et HPO | même règle sur l'id NCBI | 84176 → HGNC:31038 |
 | `symbol` | panels des tenants | 1. Symbole actuel → ce gène. 2. Sinon, `prev_symbol` d'un seul gène → ce gène. 3. Sinon, en dernier recours, `alias_symbol` d'un seul gène → ce gène, si l'alias n'est ni le symbole actuel ni un ancien symbole d'un gène quelconque (même ambigu). 4. Sinon : pas de ligne. | `MYH16` → HGNC:31038 ; `A1BGAS` → A1BG-AS1 ; `FACD` (BRCA2 ou FANCD2) → pas de ligne ; `BRCC2` (alias de BRCA2 seul) → HGNC:1101 ; `FAD` (alias de BRCA2 et FANCD2) → pas de ligne |
-| `hgnc` | panels Orphanet et DDD | préfixe `HGNC:` ajouté s'il manque ; le gène s'il est encore présent, sinon on suit la fusion | `8957` (Orphanet) → HGNC:8957 ; `10458` → HGNC:24578 (DDI2) |
+| `hgnc` | panels Orphanet et DDD | deux clés par gène, avec et sans préfixe `HGNC:` (jointure par égalité simple) ; le gène s'il est encore présent, sinon on suit la fusion | `8957` (Orphanet) → HGNC:8957 ; `10458` → HGNC:24578 (DDI2) |
 
 - Un id non résolu (ambigu, gène retiré sans successeur ou scindé, inconnu) **n'est pas écrit dans la lookup** : la jointure de l'ETL (`LEFT JOIN`) donne null, sans erreur et sans deviner.
 - Clé primaire `(id_type, id)` : une jointure ne peut pas dupliquer une ligne.
@@ -209,7 +209,9 @@ Mesuré sur la release courante :
 - 4 ENSG partagés par 2 gènes ; 86 prev_symbols et 1 099 alias partagés par plusieurs gènes.
 - 43 gènes protein-coding sans Ensembl ; 50 gènes sans ENSG ni Entrez.
 
-Les ids ambigus n'entrent pas dans la lookup : leurs rapports se calculent dans l'ODL, à la construction de `hgnc_xref_v1`. La suite dbt ne lit que les tables StarRocks : elle contrôle `hgnc_gene_lookup` (clé unique, `id_type` et `matched_by` connus, forme du `hgnc_id`, nombre de lignes par `id_type`).
+- ODL : le job `hgnc` échoue si un `status` n'est pas `Approved`, si une colonne chargée manque, ou si un `hgnc_id` apparaît deux fois dans le complete set (RAD-685 ; sans ce contrôle, la clé primaire de la lookup garderait une des deux lignes en silence). L'ODL n'a pas d'autre validation des données : rien n'est vérifié sur la branche audit du WAP.
+- dbt : ne lit que StarRocks. Contrôle `hgnc_gene_lookup` : table non vide, `(id_type, id)` unique, `id_type` et `matched_by` connus, `hgnc_id` au format `HGNC:N`.
+- Hors scope : un rapport des ids ambigus exclus de la lookup (ils donnent null, sans erreur).
 
 ## Tâches
 
@@ -219,6 +221,7 @@ Une tâche = une PR. Sous-tâches Jira de RAD-584.
 |---|---|---|---|
 | 1 | `radiant-open-datalake` | Source `hgnc` (découverte, téléchargement, rattrapage de l'historique), contrats `hgnc_v1`, `hgnc_withdrawn_v1`, `hgnc_xref_v1` | |
 | 2 | `radiant-portal-pipeline` | `hgnc_gene_lookup` dans `import_open_data`, création de la table, upgrade note, QA dbt | 1 |
+| 3 | `radiant-open-datalake` | Défaut QA RAD-685 : échec du job si un `hgnc_id` apparaît deux fois | 1 |
 
 Ordre de mise en service : déployer 1, laisser passer un premier téléchargement et son import sur chaque environnement (la découverte du lendemain, ou un run manuel sans version), puis déployer 2. Sans les tables `hgnc`, le preflight de `reannotate_open_data` échoue.
 
