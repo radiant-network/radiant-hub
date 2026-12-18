@@ -6,6 +6,13 @@
 - **Assigned reviewer:** to be assigned
 - **Status:** Draft
 - **Branch (all repos):** `feat/rad-547-clingen-validity-erepo`
+- **Acceptance criteria** (copied from the story on 2026-12-18):
+  - **AC1:** one row per gene-disease curation: symbol, HGNC ID, disease label, MONDO ID, mode of inheritance, classification, expert panel, date.
+  - **AC2:** the HGNC ID column is named `hgnc_id`, the key readers join on.
+  - **AC3:** one row per VCEP classification: ClinVar Variation ID, HGVS, classification, expert panel, disease, MONDO ID, criteria as published (e.g. `PM3_Very Strong`), PubMed IDs, URL.
+  - **AC4:** a newer download replaces the rows without duplicates and removes the rows absent from it.
+  - **AC5:** an export row with no Variation ID, neither in the export nor in the Allele Registry, is skipped and counted in the import log.
+  - **AC6:** the import tests check both tables on a sample of each file, including a variant with several criteria and a gene with several curations.
 
 ## Chosen approach
 
@@ -67,7 +74,7 @@ flowchart TB
 - **Contracts:** `clingen_gene_validity_v1` and `clingen_variant_classification_v1`. Schemas below.
 - **Format checks (story risk "interoperability"):** the job fails when the gene-validity header (the row after the first `+++` line) is not the 10 expected columns, or when the export header is not the 20 expected columns. A row with another number of cells fails the job. The last good version stays published.
 - **Missing Variation IDs:** 1,567 of 14,312 export rows have `-` as `ClinVar Variation Id` on 2026-12-18. The export misses the link more than the variant: the ClinGen Allele Registry links 1,475 of them to a ClinVar variation.
-  - **Download:** a new optional step of the download DAG, declared by the source config, runs after the files land. It sends one bulk query to the [ClinGen Allele Registry API](http://reg.clinicalgenome.org/doc/) (spec `AlleleRegistry_1.01.xx_api_v1.pdf`, "Bulk query of alleles with HGVS expressions or identifiers") and lands its answer as `allele_registry_clinvar.tsv` (`caid`, `variation_id`) in the same version folder, so each version stays replayable.
+  - **Download:** a new optional step of the download DAG, declared by the source config, runs after the files land and before `finalize_download`, like `download_history`. It sends one bulk query to the [ClinGen Allele Registry API](http://reg.clinicalgenome.org/doc/) (spec `AlleleRegistry_1.01.xx_api_v1.pdf`, "Bulk query of alleles with HGVS expressions or identifiers") and lands its answer as `allele_registry_clinvar.tsv` (`caid`, `variation_id`) in the same version folder, so each version stays replayable.
     - **Request:** `POST https://reg.genome.network/alleles?file=id&fields=none+@id+externalRecords.ClinVarVariations`. No authentication: the registry accepts GET and POST without an account, only PUT (registration) needs one.
     - **Body:** plain text, one identifier per line: the export's `Allele Registry Id` of each `-` row (e.g. `CA16020846`); every row has one. Under 1 million lines per request, as the registry's [performance guide](https://reg.clinicalgenome.org/redmine/projects/clingen-allele-registry/wiki/ClinGen_Allele_Registry_Performance_and_Guidelines) advises. 1,567 lines on 2026-12-18, answered in under a second.
     - **Response:** a JSON array with one element per line, in the order of the body. An element is `{"@id": "http://reg.genome.network/allele/CA16020846", "externalRecords": {"ClinVarVariations": [{"variationId": 805819, …}]}}`; `externalRecords` is absent when ClinVar has no variation. A line the registry cannot resolve gives an error object (`errorType`, e.g. `NotFound`) and does not affect the others.
@@ -98,7 +105,7 @@ flowchart TB
 |---|---|---|---|
 | `uuid` | string | Uuid | Evidence Repository classification id; unique |
 | `variation_id` | int | ClinVar Variation Id, else `allele_registry_clinvar.tsv` | key to ClinVar (`clinvar.name`) |
-| `caid` | string, nullable | Allele Registry Id | ClinGen allele id, e.g. `CA114360`; empty on 131 rows |
+| `caid` | string, nullable | Allele Registry Id | ClinGen allele id, e.g. `CA114360`; `-` on 131 rows, stored as null |
 | `variation_name` | string | #Variation | preferred HGVS name, e.g. `NM_000277.2(PAH):c.1A>G (p.Met1Val)` |
 | `hgvs` | array of string | HGVS Expressions | every expression, split on `, ` (up to 219) |
 | `symbol` | string | HGNC Gene Symbol | |
@@ -107,7 +114,7 @@ flowchart TB
 | `moi` | string | Mode of Inheritance | as published, e.g. `Autosomal recessive inheritance` |
 | `classification` | string | Assertion | `Pathogenic`, `Likely Pathogenic`, `Uncertain Significance`, `Likely Benign`, `Benign` |
 | `criteria` | array of string | Applied Evidence Codes (Met) | codes as published, e.g. `["PS3", "PP4_Moderate", "PM3_Very Strong"]`; empty array when none (296 rows) |
-| `pmids` | array of long | PubMed Articles | distinct, in order of first appearance |
+| `pmids` | array of long | PubMed Articles | distinct, in order of first appearance; empty array when none (12,589 rows) |
 | `expert_panel` | string | Expert Panel | VCEP name |
 | `approval_date`, `published_date` | date | Approval Date, Published Date | |
 | `retracted` | boolean | Retracted | 6 rows are `true`; kept so the classifier decides |
@@ -182,8 +189,8 @@ No UX or Labels task: no user-visible text.
 
 ## Merge and rollout order
 
-1. opendatalake: task 1 merged and deployed. The daily discovery lands the first versions. Skipped → the ETL preflight fails on the missing Iceberg tables, unless the two sources are in `RADIANT_OPEN_DATA_USE_LEGACY_TABLES`.
-2. etl: task 2, after RAD-584 is deployed. Run the init DAG (creates the two tables), then `import_open_data` with `force_import`. Skipped init → the inserts fail on the missing tables.
+1. opendatalake: task 1 merged and deployed. The daily discovery lands the first versions. Skipped → the ETL preflight fails on the missing Iceberg tables, unless `RADIANT_OPEN_DATA_USE_LEGACY_TABLES` is `*` (the default) or lists `clingen_gene_validity` and `clingen_variant_classification`.
+2. etl: task 2, after RAD-584 is deployed. Right after the deploy and with no import running, run the init DAG (creates the two tables), then `import_open_data` with `skip_legacy_tables` and `force_import` off. Skipped init → the Saturday `reannotate_open_data` preflight fails and no open-data source is refreshed.
 3. Same order on prod.
 
 No backfill: the tables are rebuilt whole at each import. No feature flag.
@@ -200,7 +207,7 @@ No backfill: the tables are rebuilt whole at each import. No feature flag.
 
 | Risk (from the story) | How it is covered |
 |---|---|
-| Genomic formats: strengths spelled the Evidence Repository way (`PM3_Very Strong`, BA1 as `BP4_Stand Alone`) | Codes stored as published, one string each. The dbt pattern test fails on a new spelling, so the classifier mapping is updated in one place. |
+| Genomic formats: strengths spelled the Evidence Repository way (`PM3_Very Strong`, stand-alone strengths such as `BS2_Stand Alone`) | Codes stored as published, one string each. The dbt pattern test fails on a new spelling, so the classifier mapping is updated in one place. |
 | Interoperability: two files with no versioned contract, title block above the CSV header | Exact header check in each normalizer fails the ODL job; the last good version stays published and the ETL reads it. A row with another cell count fails too. A failed Allele Registry query fails the download the same way. |
 
 ## Frozen scope
