@@ -106,12 +106,12 @@ flowchart TB
 | `uuid` | string | Uuid | Evidence Repository classification id; unique |
 | `variation_id` | int | ClinVar Variation Id, else `allele_registry_clinvar.tsv` | key to ClinVar (`clinvar.name`) |
 | `caid` | string, nullable | Allele Registry Id | ClinGen allele id, e.g. `CA114360`; `-` on 131 rows, stored as null |
-| `variation_name` | string | #Variation | preferred HGVS name, e.g. `NM_000277.2(PAH):c.1A>G (p.Met1Val)` |
+| `variation_name` | string, nullable | #Variation | preferred HGVS name, e.g. `NM_000277.2(PAH):c.1A>G (p.Met1Val)`; empty on 534 rows, stored as null |
 | `hgvs` | array of string | HGVS Expressions | every expression, split on `, ` (up to 219) |
 | `symbol` | string | HGNC Gene Symbol | |
 | `disease` | string | Disease | |
 | `mondo_id` | string | Mondo Id | |
-| `moi` | string | Mode of Inheritance | as published, e.g. `Autosomal recessive inheritance` |
+| `moi` | string, nullable | Mode of Inheritance | as published, e.g. `Autosomal recessive inheritance`; empty on 17 rows, stored as null |
 | `classification` | string | Assertion | `Pathogenic`, `Likely Pathogenic`, `Uncertain Significance`, `Likely Benign`, `Benign` |
 | `criteria` | array of string | Applied Evidence Codes (Met) | codes as published, e.g. `["PS3", "PP4_Moderate", "PM3_Very Strong"]`; empty array when none (296 rows) |
 | `pmids` | array of long | PubMed Articles | distinct, in order of first appearance; empty array when none (12,589 rows) |
@@ -155,12 +155,12 @@ flowchart TB
 | `locus_id` | BIGINT NULL | from `clinvar` by Variation ID, the key readers join the variants on; null when ClinVar does not have the variation |
 | `variation_id` | INT NOT NULL | ClinVar Variation ID |
 | `caid` | VARCHAR(16) NULL | ClinGen allele id |
-| `variation_name` | VARCHAR(255) NOT NULL | |
+| `variation_name` | VARCHAR(255) NULL | |
 | `hgvs` | ARRAY<VARCHAR(255)> NOT NULL | |
 | `symbol` | VARCHAR(64) NOT NULL | |
 | `disease` | VARCHAR(255) NOT NULL | |
 | `mondo_id` | VARCHAR(32) NOT NULL | |
-| `moi` | VARCHAR(128) NOT NULL | |
+| `moi` | VARCHAR(128) NULL | |
 | `classification` | VARCHAR(32) NOT NULL | |
 | `criteria` | ARRAY<VARCHAR(32)> NOT NULL | codes as published (AC 3) |
 | `pmids` | ARRAY<BIGINT> NOT NULL | |
