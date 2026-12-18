@@ -81,7 +81,7 @@ flowchart TB
     - **Mapping:** `caid` is the identifier sent, which the last segment of `@id` repeats (1,567 of 1,567 on 2026-12-18). `variation_id` is the `variationId` of `ClinVarVariations`, never more than one on 2026-12-18. A line with an error object or no ClinVar link gives no row; their count is logged.
     - **Failure:** if the call fails (network error, HTTP status other than 200, or an array whose length differs from the number of lines sent), the task fails, so the download job fails. The version is not published, the previous one stays, and the ETL keeps reading it.
   - **Normalizer:** a `-` row takes the Variation ID the registry gives for its Allele Registry Id. A row with neither (92 on 2026-12-18) is dropped and its count is logged (AC 5).
-- **Docs:** one release-notes file per contract, one entry each in `contracts.yml`.
+- **Docs:** one release-notes file per contract, one entry each in `contracts.yml` and in the sources table of the README.
 
 `clingen_gene_validity_v1`: one row per gene-disease curation (3,755 on 2026-12-18, 3,097 genes, 59 expert panels).
 
@@ -125,9 +125,9 @@ flowchart TB
 - **Tables:** two new shared open-data tables, created by the init DAG (`IF NOT EXISTS`). Schemas below.
 - **Insert:** `import_open_data` runs one `INSERT OVERWRITE` per table from its contract, as for `clingen_dosage_region`. A newer download replaces the whole table: a curation absent from it is removed (AC 4).
 - **HGNC id:** the gene-validity insert left-joins `hgnc_gene_lookup` on `id_type = 'hgnc'`, so `hgnc_id` is the current HGNC gene, a merged id included. Without a match, `hgnc_id` is null and the row is kept. Same rule as `clingen_dosage_gene`.
-- **Locus:** the variant insert left-joins the StarRocks `clinvar` table on `name = variation_id` and takes its `locus_id`, the key of the variant tables. A Variation ID absent from the ClinVar release in use keeps its row with a null `locus_id`. Checked on prod on 2026-12-18: 12,685 of the 12,734 export IDs and 1,465 of 1,471 registry IDs match, each on a single `clinvar` row with a `locus_id`.
+- **Locus:** the variant insert left-joins the StarRocks `clinvar` table on `name = CAST(variation_id AS STRING)` (`name` is a `varchar`) and takes its `locus_id`, the key of the variant tables. A Variation ID absent from the ClinVar release in use keeps its row with a null `locus_id`. Checked on prod on 2026-12-18: 12,685 of the 12,734 export IDs and 1,465 of 1,471 registry IDs match, each on a single `clinvar` row with a `locus_id`.
 - **Order and gate:** each insert is skipped when its contract is held back (no pre-contract table). The gene-validity insert runs after `insert_hgnc_gene_lookup` and is rebuilt when its contract or one of the HGNC sources moves. The variant insert runs after `insert_clinvar` and is rebuilt when its contract or ClinVar moves.
-- **Release:** both contracts enter `ICEBERG_OPEN_DATA_CONTRACT_MAPPING`, so `open_data_release` records them. Not added to the reannotation watch lists: nothing is denormalised into the variant tables.
+- **Release:** both contracts enter `ICEBERG_OPEN_DATA_CONTRACT_MAPPING`, so `open_data_release` records them. Both sources join the list of contract sources with no pre-contract Radiant table in the ETL `CLAUDE.md`. Not added to the reannotation watch lists: nothing is denormalised into the variant tables.
 - **Weekly refresh:** every Saturday, `reannotate_open_data` triggers `import_open_data`, which reads the latest versions.
 - **QA (dbt):** sources for both tables. Accepted values on `classification` and `moi` (gene validity) and `classification` (variants), so a new ClinGen value fails a test. `hgnc_id` format test. Each criterion matches `^[PB][A-Z]+[0-9](_(Supporting|Moderate|Strong|Very Strong|Stand Alone))?$`.
 
