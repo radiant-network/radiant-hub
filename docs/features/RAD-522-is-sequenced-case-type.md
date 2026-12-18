@@ -6,15 +6,16 @@
 - **Assigned reviewer:** TBD
 - **Status:** Draft
 - **Branch (all repos):** `feat/rad-522-is-sequenced-case-type`
-- **Acceptance criteria** (copied from the story on 2026-12-17):
-  - **AC1:** a migration adds `is_sequenced`, not null, to every case member: set by the creation rule, then true for each member with a sequencing in the case.
-  - **AC2:** creation rule: postnatal proband true, prenatal mother (proband) false, prenatal fetus true, other relatives false.
-  - **AC3:** attaching a sequencing to a case (POST, PUT, PATCH) sets its member to true, and the case type is recomputed.
-  - **AC4:** an `is_sequenced` sent by the client is ignored.
-  - **AC5:** a germline case with 1 sequenced member is `germline`, with 2 or more `germline_family`.
-  - **AC6:** the API returns `is_sequenced` per member, and the case page shows it (members table, pedigree).
-  - **AC7:** a somatic case stays `somatic`.
-  - **AC8:** the MCP returns `is_sequenced`, and its CI passes.
+- **Acceptance criteria** (copied from the story on 2026-12-18):
+  - **AC1:** the migration sets `is_sequenced` (not null) on each `family` row: by the creation rule, then true for every member (patient or fetus) with at least one sequencing experiment in the case.
+  - **AC2:** creation rule, for a member without sequencing: postnatal proband true, prenatal proband (the mother) false, prenatal fetus true, every other relative false.
+  - **AC3:** a case batch (POST, PUT or PATCH) that attaches a sequencing experiment of a member's sample sets that member true, and the case type is computed again.
+  - **AC4:** an `is_sequenced` sent by a client is ignored: the batch has no such field.
+  - **AC5:** a germline case with exactly one sequenced member is `germline` (solo) in the case list, the case filter and the case page, whatever its number of members.
+  - **AC6:** a germline case with two or more sequenced members is `germline_family`.
+  - **AC7:** on the case page, the API returns `is_sequenced: false` for a member not sequenced, and the members table and the pedigree show them as not sequenced.
+  - **AC8:** a somatic case stays `somatic`.
+  - **AC9:** the MCP case tools return `is_sequenced` for each member, and its CI passes against the portal `main`.
 
 ## Chosen approach
 
@@ -27,7 +28,7 @@
 - **Recompute step:** one step per case, after the persistence of POST, PUT and PATCH, in the same transaction. It sets the flag of every `family` row of the case from the rule above. One place for the rule. It covers the PUT, which deletes and recreates the `family` rows, and it is idempotent.
 - **Which sequencings count:** every sequencing attached to the case, whatever its status. A `revoked` sequencing still counts (known limit, see Frozen scope).
 - **Client input:** the batch payloads have no `is_sequenced` field. A value sent by a client is ignored (AC4).
-- **Same rule for every case type:** somatic cases get the flag too (their proband is always true). The somatic type never changes (AC7).
+- **Same rule for every case type:** somatic cases get the flag too (their proband is always true). The somatic type never changes (AC8).
 - **Non-member sequencing:** a sequencing whose sample matches no `family` row of the case is still attached, no flag changes, and the batch report gets a warning ("matches no member of the case"). The existing `CASE-009` check of the POST is unchanged.
 - **Case type:** the case page, the case list and the case type filter count sequenced members: 1 is `germline`, 2 or more `germline_family`. The stored `case_type_code` (`germline` | `somatic`) does not change.
 - **API:** each member of the case entity gets `is_sequenced` (boolean, read-only). Its swagger description gives the meaning above. The TS and Python clients are regenerated.
@@ -87,20 +88,20 @@ No feature flag. The backfill is part of the migration.
 
 - **AC1:** migration test on fixtures covering a postnatal trio with and without the parents' sequencings, a prenatal case with a fetus, twins, and a mother with her own sample.
 - **AC2, AC3, AC4:** worker integration tests on POST, PUT (rows recreated) and PATCH (sequencing added later), with a client-sent `is_sequenced`.
-- **AC5, AC7:** repository tests on the case type in the entity, the list and the filter, for solo, family, a family turned solo, and somatic.
-- **AC6 (API):** the case entity returns `is_sequenced` for each member.
+- **AC5, AC6, AC8:** repository tests on the case type in the entity, the list and the filter, for solo, family, a family turned solo, and somatic.
+- **AC7 (API):** the case entity returns `is_sequenced` for each member.
 
 ### portal (frontend)
 
-- **AC6 (display):** unit tests of the badge and of the Patient information card for a solo case with several members.
+- **AC7 (display):** unit tests of the badge and of the Patient information card for a solo case with several members.
 
 ### portal (cypress)
 
-- **AC5, AC6:** a new spec on the `cypress` tenant: a case with a not-sequenced relative shows as solo in the list and the filter, and shows the badge on the case page. `CaseType.cy.ts` keeps its family case.
+- **AC5, AC7:** a new spec on the `cypress` tenant: a case with a not-sequenced relative shows as solo in the list and the filter, and shows the badge on the case page. `CaseType.cy.ts` keeps its family case.
 
 ### mcp
 
-- **AC8:** the existing CI against the portal `main`, and one manual check that `get_case_context` returns `is_sequenced`.
+- **AC9:** the existing CI against the portal `main`, and one manual check that `get_case_context` returns `is_sequenced`.
 
 ### QA (manual)
 
@@ -108,11 +109,9 @@ No feature flag. The backfill is part of the migration.
 
 ## Risks and coverage
 
-| Risk | How it is covered |
+| Risk (from the story) | How it is covered |
 |---|---|
-| Clinical interpretation: the solo/family type changes for existing cases (86 on QA) | Impact count on QA (done) and prod (before the release), release-notes line, optional message to qlin |
-| A prenatal case turned solo hides the fetus on the Patient information card | Frontend task 4, Lucas's answer before the release |
-| A non-sequenced member read as "no variant" by the MCP agent | Prompt rule in task 6 |
+| Clinical rules or interpretation: the solo/family type changes for the cases with a member not sequenced (86 on QA) | Impact count on QA (done) and prod (before the release), release-notes line, optional message to qlin. Frontend task 4 keeps the fetus visible on a prenatal case turned solo. The MCP prompt (task 6) forbids reading a non-sequenced member as "no variant". |
 
 ## Frozen scope
 
