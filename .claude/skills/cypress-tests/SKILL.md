@@ -70,11 +70,11 @@ One theme = one cause = one fix, whatever the number of specs.
 
 Test data traps (`cypress/pom/shared/Data.ts`):
 
-- `variantGermline` (ADGRV1) fills every tab and drives ~60 specs: never swap it. A value that it lacks gets a dedicated entry, like `variantPredictionScores`.
+- `variantGermline` (ADGRV1) is the variant of the smoke tests, IGV, the saved filters and the gene and HPO API specs: never swap it. A value that it lacks gets a dedicated entry.
 - `null` = expected hidden (`-` or absent).
-- Labels are asserted in English. Map a value read in another UI language through `frontend/translations/common/en.json` (« Délétère » is `Damaging` for FATHMM, SIFT and PolyPhen-2, but `Deleterious` for LRT).
+- Labels are asserted in English: map a value read in another UI language through `frontend/translations/common/en.json`.
 - Variants are catalogued per tenant: a test variant missing from `cypress` gets a 404 page.
-- Gene-level values (gnomAD LOEUF, pLI, CNV `# Exons` counted on the reference transcript) change when a reference is reloaded, with the variant unchanged.
+- Gene-level data (gene panels, gnomAD pLI and LOEUF) change when a reference is reloaded, with the variant unchanged: the exact CNV gene-panel counts of `cypress/support/globalData.js` then fail.
 - Tables always multi-sort (`isMultiSortEvent: () => true` in `frontend/components/base/data-table/data-table.tsx`): a later sort only breaks the ties of the earlier ones.
 - igv.js renders in a shadow root of `#igvContainer`: go through `.shadow().find()`. A plain `cy.get` finds nothing, and `should('not.exist')` then passes vacuously.
 
