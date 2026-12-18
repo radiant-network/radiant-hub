@@ -3,8 +3,8 @@
 ## Story
 
 - **Link:** [RAD-522](https://ferlab-crsj.atlassian.net/browse/RAD-522)
-- **Assigned reviewer:** TBD
-- **Status:** Draft
+- **Assigned reviewer:** Emmanuel Nau
+- **Status:** Approved
 - **Branch (all repos):** `feat/rad-522-is-sequenced-case-type`
 - **Acceptance criteria** (copied from the story on 2026-12-18):
   - **AC1:** the migration sets `is_sequenced` (not null) on each `family` row: by the creation rule, then true for every member (patient or fetus) with at least one sequencing experiment in the case.
@@ -150,11 +150,11 @@ No feature flag. The backfill is part of the migration.
 
 | | |
 |---|---|
-| Reviewer | TBD |
-| Date | … |
+| Reviewer | Emmanuel Nau |
+| Date | 2026-12-18 |
 | Plan review duration | … min |
-| Decision | … |
-| Comments | … |
+| Decision | Approved with adjustments |
+| Comments | Seven review comments on PR #81, applied in 088c429. The prenatal case waits for the prenatal model rework. |
 
 ## Deviation log
 
