@@ -27,7 +27,7 @@ Deliver only the review: no narration of the steps, no recap of what you fetched
 
 Use these sections, in this order. Omit a section that has nothing to say, title included.
 
-1. **Acceptance criteria:** each criterion of the story: covered, partly covered or missing, with what proves it (the spec's Test strategy).
+1. **Acceptance criteria:** a table `AC | What it checks | Status | Proof`, one row per criterion of the story: covered, partly covered or missing, and what proves it (the spec's Test strategy).
 2. **Fit:** does the change resolve the ticket, and follow the spec's Chosen approach? Flag what is insufficient or over-engineered.
 3. **Out of plan:** changes outside the spec's Modules impacted and Tasks, or inside its Frozen scope, that the Deviation log does not record. Without a spec: changes unrelated to the ticket.
 4. **Boundaries:** each boundary item changed, its writer and its readers, and whether they agree. Silent readers first. Then the merge order that the PRs need.
