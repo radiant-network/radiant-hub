@@ -4,15 +4,15 @@
 
 - **Link:** [RAD-532](https://ferlab-crsj.atlassian.net/browse/RAD-532)
 - **Assigned reviewer:** Karl Ritchie
-- **Status:** Draft
+- **Status:** In progress
 - **Branch:** `feat/rad-532-gene-coverage-api` (hub, portal)
-- **Acceptance criteria** (based on the comments):
+- **Acceptance criteria** (based on the comments; AC3 and AC6 aligned with the sample histology on 2026-12-22):
   - **AC1:** the list returns one page of genes (at most 200) and the filtered total; each gene has its symbol, Ensembl ID, size, mean depth, % of bases at each depth from 5x to 1000x, and its status.
   - **AC2:** a gene with no symbol is returned under its Ensembl ID.
-  - **AC3:** the request gives a depth D and a completeness C; omitted, they take the case type's defaults (germline: 30x, 98%); a value outside the offered lists gets a 400.
+  - **AC3:** the request gives a depth D and a completeness C; omitted, they take the sample's defaults (germline: 30x, 98%); a value outside the offered lists gets a 400.
   - **AC4:** germline status, in this order: unmappable (mean below 5x, or less than 10% of bases at 5x), pass (% at D ≥ C), warning (% at D ≥ 95%), else fail. These limits are hardcoded.
   - **AC5:** somatic status: same rule, with the germline values until the somatic ones are known.
-  - **AC6:** one set of limits per case type, the same for every tenant.
+  - **AC6:** one set of limits per kind of sample (germline, somatic), the same for every tenant.
   - **AC7:** the summary returns the total, the count per status, the size-weighted mean depth and the rule (offered values, defaults, applied D and C, warning floor, unmappable limits).
   - **AC8:** the summary ignores the status filter and applies the others.
   - **AC9:** the gene search keeps genes whose symbol (or Ensembl ID, for a gene with no symbol) starts with the text, case ignored.
@@ -40,14 +40,20 @@
 - **Newest alignment (AC16):** held by the ETL, which replaces a sample's coverage at each re-alignment (its copy step is keyed on the sample). The API adds nothing.
 - **No symbol (AC2, AC9, AC13):** when Ensembl has no name for a gene, the ETL stores the raw DRAGEN name in `symbol`: an `ENSG…` ID, possibly with its version suffix. The API treats a `symbol` that starts with `ENSG` as no symbol and returns `ensembl_gene_id`, which has no version, in its place; the search and the match use that ID. A symbol that Ensembl does not know keeps its name and has no Ensembl ID.
 - **One row per symbol (AC15):** the row of the first chromosome in string order, the order the ETL uses for the Ensembl IDs (`11` before `2`, `X` before `Y`). A pseudoautosomal gene thus keeps its X row.
-- **Rule:** one hardcoded rule per case type: offered depths (5 to 1000x) and completenesses (100, 98, 95, 90%), defaults, warning floor, unmappable limits, status order. The summary returns it, so the UI holds no limit.
+- **Rule:** one hardcoded rule per kind of sample, picked like the alignment: somatic for a tumoral sample, germline otherwise. It holds the offered depths (5 to 1000x) and completenesses (100, 98, 95, 90%), defaults, warning floor, unmappable limits and status order. The summary returns it, so the UI holds no limit.
+- **Status order (AC11):** fail, warning, unmappable, pass, the prototype's order, decided in RAD-646 on 2026-12-21. The summary returns it, and the UI orders its pills and bar from it.
 - **Somatic rule (AC5):** its own constants, set to the germline values. Somatic stays in this story. When the counselors give the somatic values (default depth, default completeness, warning floor, unmappable limits), only these constants change: no change to the routes or the UI. Decided on 2026-12-15 in the spec review.
 - **Status in StarRocks:** filter, counts and worst-first sort run on ~20,000 genes with server-side paging, so the status is a SQL expression built from the rule, never computed after the read. The depth column is chosen from the validated depth only.
 - **Cell colours of "show all depths":** the list returns `status_by_depth` for each gene: the same rule applied at each depth up to D, with no value above D or for an unmappable gene, as in the prototype. The rule and the rounding stay in the API.
-- **Values:** `coverage_*x` hold fractions stored as `FLOAT`. The API multiplies them by 100, then rounds, and returns % from 0 to 100. A `FLOAT` reads a limit value back just under it (0.95 → 94.9999988, 0.90 → 89.9999976), so the comparison must run on the rounded value. Rounding mode: not decided yet (see open questions).
+- **Values:** `coverage_*x` hold fractions stored as `FLOAT`. The API multiplies them by 100, rounds them to one decimal, then compares: a `FLOAT` reads a limit value back just under it (0.95 → 94.9999988), and the status must match the value shown (97.96% shows 98.0 and passes at C = 98%). The list returns these rounded %, from 0 to 100. The mean depth is compared unrounded: a gene at 4.97x is unmappable, even where the UI shows 5.0x.
 - **Panels (AC12):** the tenant gene panel materialized view that the variant filters already use, joined on the symbol.
-- **Match (AC13):** an entry matches the symbol or the Ensembl ID of a gene of this sample, case ignored. Aliases are out of scope.
-- **Export (AC14):** a streamed CSV, on the model of the access log export. Unlike that `GET`, it is a `POST` with a body, so the UI fetches the file in code rather than following a link (RAD-650). Columns: open in RAD-650.
+- **Match (AC13):** an entry matches the symbol or the Ensembl ID of a gene of this sample, case ignored. Entries are trimmed and counted once; a list left with no entry gets a 400. Aliases are out of scope.
+- **Export (AC14):** a streamed CSV, on the model of the access log export: same filters, rule and sort as the list, with no page limit. Unlike that `GET`, it is a `POST` with a body, so the UI fetches the file in code rather than following a link (RAD-650).
+  - **Selection:** narrowed by the filters, as RAD-650 decides: a selected gene that a filter hides is not exported. No selection exports every filtered gene.
+  - **Columns:** gene, Ensembl ID, chromosome, status, size, mean depth, % at the 10 depths, and the depth and completeness applied.
+  - **Values:** the table's, with the mean depth rounded to one decimal too. A cell a spreadsheet would run as a formula starts with `'`.
+- **Gene lists:** at most 20,000 entries in the export selection and in the match.
+- **Gene position:** each gene of the list carries `start` and `end`, its position in `ensembl_gene`, for the IGV button of the table (RAD-646). Joined on the Ensembl ID and the chromosome, so a pseudoautosomal gene keeps its X position; `ensembl_gene` writes the mitochondrial chromosome `MT`, `gene_coverage` writes `M`. Absent when Ensembl does not know the gene, which includes every gene named by its Ensembl ID. The export has no position.
 - **Contract:** new endpoints and types only. Swagger, the TypeScript client and the Python client are regenerated; Postman gets the five requests.
 
 ## Modules impacted
@@ -64,14 +70,16 @@
 |---|---|---|---|---|---|
 | 1 | Gene coverage list, summary and panels | portal (backend) | rule, alignment choice, status expression, list, summary and panels routes, Swagger, clients, Postman, tests | — | yes (additive) |
 | 2 | Gene coverage export and match | portal (backend) | export and match routes, Swagger, clients, Postman, tests | Task 1 | yes (additive) |
+| 3 | Gene position in the list | portal (backend) | `start` and `end` from `ensembl_gene`, Swagger, clients, tests | Task 2 | yes (additive) |
 
-Task 1 alone unblocks RAD-646 and RAD-648. No Labels task: the API returns codes, and the UI stories own the labels. No UX task: the screens are in the UI stories.
+Task 1 alone unblocks RAD-646 and RAD-648; task 3 enables its IGV button. No Labels task: the API returns codes, and the UI stories own the labels. No UX task: the screens are in the UI stories.
 
 ## Merge and rollout order
 
-1. Task 1: its merge deploys QA. The `gene_coverage` migration of RAD-369 must have run in the environment (not verified on QA): without the table, every route fails.
+1. Task 1: its merge deploys QA. The `gene_coverage` migration of RAD-369 must have run in the environment (it has on QA): without the table, every route fails.
 2. Task 2, then the UI stories (RAD-646, RAD-648, RAD-650) against the deployed API. A Ferlease preview reads the QA API from `main`, so a UI PR needs the backend merged first.
-3. Prod: with the portal release that carries both tasks, after the ETL release that carries RAD-369 (v1.3.0 or later).
+3. Task 3, before the IGV button of RAD-646 is enabled. Without it, the button stays disabled.
+4. Prod: with the portal release that carries the three tasks, after the ETL release that carries RAD-369 (v1.3.0 or later).
 
 No feature flag: nothing calls the routes until the UI ships. No backfill: cases imported before RAD-369 have no coverage and get an empty list (AC17) until they are imported again (out of scope).
 
@@ -80,10 +88,11 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 ### portal (backend)
 
 - **AC1, AC2, AC4, AC11, AC15:** repository tests on fixtures built from one example set: one gene per status, a gene exactly at 95% loaded as `FLOAT` (as the ETL stores it), a gene at 97.96%, a gene named by a versioned `ENSG` ID, a PAR gene on X and Y, a symbol on two autosomes (`11` and `2`).
-- **AC3, AC5, AC6:** handler tests: defaults, each offered value, a value outside the lists; a somatic case gets the somatic rule.
+- **AC3, AC5, AC6:** handler tests: defaults, each offered value, a value outside the lists; a tumoral sample gets the somatic rule.
 - **AC7, AC8, AC9, AC10:** the same filters run through the list and the summary; the summary counts stay put with a status filter.
 - **Alignment choice, AC16, AC17:** fixtures with a germline sample, a tumor-only sample, a tumor-normal normal and a sample with no rows.
 - **AC12, AC13, AC14:** panel counts with an empty panel; match with a typo, a gene outside the sample, a lower-case symbol and an Ensembl ID; export with and without a selection, in a given sort.
+- **Gene position:** a known gene, a gene unknown to Ensembl, a pseudoautosomal gene, a mitochondrial gene and a gene held twice in `ensembl_gene`.
 - **AC18:** the route and action guards of the API, plus a sample of another case.
 
 ### portal (cypress)
@@ -121,35 +130,25 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 
 ### story / product
 
-- **Rounding before the status:** the UI shows one decimal, so a gene at 97.96% shows "98.0". Compared unrounded, it would be warning at C = 98% while it shows 98.0, and a gene stored at exactly 95% would read 94.9999988 and fail. Proposal: round to one decimal, then compare; the API returns the rounded value, so the screen, the CSV and the status agree. The leniency, 0.05 point at most, is one base or less for a gene of up to 2,000 coding bases. See options.
-- **Place of unmappable in the default sort (AC11):** waiting for the PM in RAD-646. The summary returns the order, so the answer changes a constant only. Proposal: the prototype's order (fail, warning, unmappable, pass).
-- **CSV columns (AC14):** open in RAD-650. Proposal: gene, Ensembl ID, size, mean depth, % at the 10 depths, status, D and C used.
+- **Somatic values (AC5):** default depth, default completeness, warning floor and unmappable limits of a tumoral sample, asked to the counselors.
 
 ### portal (backend)
 
 - **Panel counts (AC12):** N ignores the other filters. Proposal: yes, to confirm with gaelle.
-- **Alignment choice (Jeremy):** does the normal of a tumor-normal case always get a germline alignment? Can one sample get both alignment types? Can any other task type write a coverage file? Is the histology `tumoral`, `normal`, or empty for a germline sample?
-- **`gene_coverage` migration on QA:** confirm it ran.
-
-## Options considered
-
-| Axis | Option | Behaviour | Pro | Con | Effort |
-|---|---|---|---|---|---|
-| Rounding | B1 | Round to one decimal, then compare; the API returns the rounded value (proposal: status matches the value shown) | Status, screen and CSV agree; usual reading (97.96 → 98.0); a limit value read back from `FLOAT` returns to the limit (94.9999988 → 95.0) | A gene up to 0.05 point under C is pass; at C = 100%, a gene of over 2,000 coding bases with one base under D shows 100.0 and is pass | S |
-| Rounding | B2 | Truncate to one decimal, then compare; the API returns the truncated value | Never overstates coverage | Unusual reading (97.96 → 97.9, 99.99 → 99.9); a gene stored at exactly 95% reads 94.9999988, shows 94.9 and fails (same at 90%) | S |
+- **Alignment choice (Jeremy):** can one sample get both alignment types? Can any other task type write a coverage file?
 
 ## Approval
 
 | | |
 |---|---|
 | Reviewer | Karl Ritchie |
-| Date | … |
-| Plan review duration | … min |
-| Decision | … |
-| Comments | … |
+| Date | 2026-12-16 |
+| Plan review duration | not recorded |
+| Decision | Approved |
+| Comments | Review in [#70](https://github.com/radiant-network/radiant-hub/pull/70) |
 
 ## Deviation log
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| … | … | … | … |
+| 2026-12-21 | The gene position, for the IGV button that RAD-646 brought into scope | [RAD-717](https://ferlab-crsj.atlassian.net/browse/RAD-717) (task 3) | — |
