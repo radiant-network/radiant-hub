@@ -47,7 +47,7 @@
 
 ### etl
 
-- **Terms (RAD-511, RAD-512):** `hpo_term` and `mondo_term` (shared DB) get `parents`. Migration and re-import of the two tables. Alternative under study: the `ontology-tree-api` service (comments on RAD-511 and RAD-512).
+- **Terms (RAD-511, RAD-512):** `hpo_term` and `mondo_term` (shared DB) get `parents`. Migration and re-import of the two tables. Done for HPO by [RAD-574](https://ferlab-crsj.atlassian.net/browse/RAD-574), which also loads `alt_ids`. The portal reads these tables, not the `ontology-tree-api` service suggested in the comments on RAD-511 and RAD-512.
 - **Study (RAD-521):** the ETL reads `project` and `cases.project_id` directly (`pipeline_case`, the `clinical/*_facts_select.sql`), so it ships with the rename. The four batch builders (SNV, CNV, somatic, QC) send `submitter_case_id` alone, and the `no_project_code` rule (`radiant/tasks/decision.py`) goes, or a case without study never runs.
 - **Seeds (RAD-523):** `seeds.sql` drops `submitter_patient_id_type`.
 - **Case members (RAD-522):** no change. The pipelines already run a family with the members that have sequencing.
@@ -58,7 +58,7 @@
 - **Execution model:** synchronous. The case and patient validation rules of the batch move to a shared package, used by the worker and the endpoint. A case created by the form is then the same case as one created by batch, and the ETL patches both.
 - **Permission:** a new org-scoped action, `can_create_case`, checked at the ordering organization, which is the proband's organization (`RequireActionAt`, with a resolver reading it from the body). A migration seeds the action. A new default role, `prescriber` (`postgres.DefaultRoles`, re-seeded by `refresh-tenants`), groups `can_create_case` and `can_read_pii`, so a prescriber at an organization can look patients up there, read their PHI and create cases, without the batch rights of `can_ingest_data`.
 - **Analysis catalog (RAD-510):** `analysis_catalog` gets the case type, the primary condition (MONDO), the suggested observed phenotypes (HPO), a default priority (`routine` when the admin sets none) and its diagnostic labs (one or more organizations of category `diagnostic_laboratory`). The endpoint derives the case type and primary condition from the analysis; the form preselects the priority and offers the labs.
-- **Terms (RAD-511, RAD-512):** the term endpoints serve the children of a term and the ancestors of a search hit. HPO names follow the request language (`Accept-Language`); MONDO names stay in English.
+- **Terms (RAD-511, RAD-512):** `GET /{tenant}/hpo/tree` serves, in one response, every term under Phenotypic abnormality (HP:0000118) with its name and its direct parents, as a flat list: 19,254 terms, 0.3 MB gzipped. The client builds the tree and searches it, as the Qlin prescription form does. HPO names follow the request language (`Accept-Language`); MONDO names stay in English. RAD-511 decides whether MONDO follows the same model.
 - **Patient lookup (RAD-528):** by organization + identifier, on an organization where the caller holds `can_read_pii`; read through the tenant's StarRocks `patient` view, so Ranger masks apply. The response carries what the confirmation dialog shows; there is no get by id. The health insurance number is PHI and never a lookup key.
 - **Person and patients (RAD-588):** the identity (health insurance number, date of birth, names, sex) moves to a new `person` entity; a `patient` is a person's record at an organization (organization + identifier, `person_id`) and keeps the vital status, a snapshot taken when the patient is created. No rule catches every typo in every country, and a duplicate person can be fixed while a wrong merge cannot, so the server matches strictly and silently, for the proband and each relative, in the form and the batch alike:
   1. a patient with this organization + identifier exists: it is reused as is, with its person;
@@ -78,7 +78,7 @@
 ### portal (frontend)
 
 - **Form page:** a case creation page in the case app, reached from the case list, built from the Storybook components. It follows the wireframe: five sections, the summary rail with the required-field count, FR/EN.
-- **Pickers:** HPO and MONDO search and tree browser on the term endpoints; analyses, priorities, organizations, relations and onsets from the existing value set and organization endpoints; diagnostic labs from the analysis; prescriber among the tenant members.
+- **Pickers:** HPO and MONDO tree browser on the term endpoints, with a search that filters the loaded tree and opens it on the matches. The tree view renders only the rows on screen (`@tanstack/react-virtual`): the HPO tree has 95,000 rows once fully opened; analyses, priorities, organizations, relations and onsets from the existing value set and organization endpoints; diagnostic labs from the analysis; prescriber among the tenant members.
 - **Patient:** organization (those where the user holds `can_read_pii`) + identifier, then the confirmation dialog from the lookup.
 - **Pedigree:** the rail draws the family with the existing pedigree diagram (father, mother, children, not-sequenced members).
 - **Drafts:** a « Mes brouillons » tab, separate from the case list, showing only the drafts I created or prescribe (analysis, organization, MRN when typed, first and last name), with a notice that idle drafts are deleted after 90 days. A draft opens the form, not a case page. Deleting one asks for confirmation in a modal.
@@ -113,7 +113,7 @@
 
 | # | Task | Story | Component | Depends on | Shippable alone? |
 |---|---|---|---|---|---|
-| 1 | Term hierarchy in StarRocks | RAD-511, RAD-512 | etl | — | yes (new column, no reader yet) |
+| 1 | Term hierarchy in StarRocks | RAD-511, RAD-574 | etl | — | yes (new column, no reader yet) |
 | 2 | Term endpoints | RAD-511, RAD-512 | portal (backend) | 1 | yes |
 | 3 | Analysis catalog | RAD-510 | portal (backend) | RAD-339 | yes |
 | 4 | Catalog admin page | RAD-510 | portal (frontend) + cypress | 3, 14 | yes once 3 is deployed |
