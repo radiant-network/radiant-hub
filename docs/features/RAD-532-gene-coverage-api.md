@@ -6,13 +6,13 @@
 - **Assigned reviewer:** Karl Ritchie
 - **Status:** In progress
 - **Branch:** `feat/rad-532-gene-coverage-api` (hub, portal)
-- **Acceptance criteria** (based on the comments):
+- **Acceptance criteria** (based on the comments; AC3 and AC6 aligned with the sample histology on 2026-12-22):
   - **AC1:** the list returns one page of genes (at most 200) and the filtered total; each gene has its symbol, Ensembl ID, size, mean depth, % of bases at each depth from 5x to 1000x, and its status.
   - **AC2:** a gene with no symbol is returned under its Ensembl ID.
-  - **AC3:** the request gives a depth D and a completeness C; omitted, they take the case type's defaults (germline: 30x, 98%); a value outside the offered lists gets a 400.
+  - **AC3:** the request gives a depth D and a completeness C; omitted, they take the sample's defaults (germline: 30x, 98%); a value outside the offered lists gets a 400.
   - **AC4:** germline status, in this order: unmappable (mean below 5x, or less than 10% of bases at 5x), pass (% at D ≥ C), warning (% at D ≥ 95%), else fail. These limits are hardcoded.
   - **AC5:** somatic status: same rule, with the germline values until the somatic ones are known.
-  - **AC6:** one set of limits per case type, the same for every tenant.
+  - **AC6:** one set of limits per kind of sample (germline, somatic), the same for every tenant.
   - **AC7:** the summary returns the total, the count per status, the size-weighted mean depth and the rule (offered values, defaults, applied D and C, warning floor, unmappable limits).
   - **AC8:** the summary ignores the status filter and applies the others.
   - **AC9:** the gene search keeps genes whose symbol (or Ensembl ID, for a gene with no symbol) starts with the text, case ignored.
@@ -88,7 +88,7 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 ### portal (backend)
 
 - **AC1, AC2, AC4, AC11, AC15:** repository tests on fixtures built from one example set: one gene per status, a gene exactly at 95% loaded as `FLOAT` (as the ETL stores it), a gene at 97.96%, a gene named by a versioned `ENSG` ID, a PAR gene on X and Y, a symbol on two autosomes (`11` and `2`).
-- **AC3, AC5, AC6:** handler tests: defaults, each offered value, a value outside the lists; a somatic case gets the somatic rule.
+- **AC3, AC5, AC6:** handler tests: defaults, each offered value, a value outside the lists; a tumoral sample gets the somatic rule.
 - **AC7, AC8, AC9, AC10:** the same filters run through the list and the summary; the summary counts stay put with a status filter.
 - **Alignment choice, AC16, AC17:** fixtures with a germline sample, a tumor-only sample, a tumor-normal normal and a sample with no rows.
 - **AC12, AC13, AC14:** panel counts with an empty panel; match with a typo, a gene outside the sample, a lower-case symbol and an Ensembl ID; export with and without a selection, in a given sort.
@@ -142,10 +142,10 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 | | |
 |---|---|
 | Reviewer | Karl Ritchie |
-| Date | … |
-| Plan review duration | … min |
-| Decision | … |
-| Comments | … |
+| Date | 2026-12-16 |
+| Plan review duration | not recorded |
+| Decision | Approved |
+| Comments | Review in [#70](https://github.com/radiant-network/radiant-hub/pull/70) |
 
 ## Deviation log
 
