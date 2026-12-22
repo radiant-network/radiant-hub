@@ -5,7 +5,7 @@
 - **Link:** [RAD-532](https://ferlab-crsj.atlassian.net/browse/RAD-532)
 - **Assigned reviewer:** Karl Ritchie
 - **Status:** In progress
-- **Branch:** `feat/rad-532-gene-coverage-api` (hub, portal)
+- **Branch:** `feat/rad-532-gene-coverage-api` (hub, spec), then one per task in the portal: `feat/rad-677-gene-coverage-list-api`, `feat/rad-678-gene-coverage-export`, `feat/rad-717-gene-coverage-position` (also in the hub)
 - **Acceptance criteria** (based on the comments; AC3 and AC6 aligned with the sample histology on 2026-12-22):
   - **AC1:** the list returns one page of genes (at most 200) and the filtered total; each gene has its symbol, Ensembl ID, size, mean depth, % of bases at each depth from 5x to 1000x, and its status.
   - **AC2:** a gene with no symbol is returned under its Ensembl ID.
@@ -53,7 +53,7 @@
   - **Columns:** gene, Ensembl ID, chromosome, status, size, mean depth, % at the 10 depths, and the depth and completeness applied.
   - **Values:** the table's, with the mean depth rounded to one decimal too. A cell a spreadsheet would run as a formula starts with `'`.
 - **Gene lists:** at most 20,000 entries in the export selection and in the match.
-- **Gene position:** each gene of the list carries `start` and `end`, its position in `ensembl_gene`, for the IGV button of the table (RAD-646). Joined on the Ensembl ID and the chromosome, so a pseudoautosomal gene keeps its X position; `ensembl_gene` writes the mitochondrial chromosome `MT`, `gene_coverage` writes `M`. Absent when Ensembl does not know the gene, which includes every gene named by its Ensembl ID. The export has no position.
+- **Gene position:** each gene of the list carries `start` and `end`, the span of the whole gene in `ensembl_gene` (not only its coding bases), for the IGV button of the table (RAD-719). Joined on the Ensembl ID and the chromosome, so a pseudoautosomal gene keeps its X position; `ensembl_gene` writes the mitochondrial chromosome `MT`, `gene_coverage` writes `M`. Absent when Ensembl does not know the gene, which includes every gene named by its Ensembl ID. The export has no position.
 - **Contract:** new endpoints and types only. Swagger, the TypeScript client and the Python client are regenerated; Postman gets the five requests.
 
 ## Modules impacted
@@ -72,13 +72,13 @@
 | 2 | Gene coverage export and match | portal (backend) | export and match routes, Swagger, clients, Postman, tests | Task 1 | yes (additive) |
 | 3 | Gene position in the list | portal (backend) | `start` and `end` from `ensembl_gene`, Swagger, clients, tests | Task 2 | yes (additive) |
 
-Task 1 alone unblocks RAD-646 and RAD-648; task 3 enables its IGV button. No Labels task: the API returns codes, and the UI stories own the labels. No UX task: the screens are in the UI stories.
+Task 1 alone unblocks RAD-646 and RAD-648; task 3 enables the IGV button of RAD-719. No Labels task: the API returns codes, and the UI stories own the labels. No UX task: the screens are in the UI stories.
 
 ## Merge and rollout order
 
 1. Task 1: its merge deploys QA. The `gene_coverage` migration of RAD-369 must have run in the environment (it has on QA): without the table, every route fails.
 2. Task 2, then the UI stories (RAD-646, RAD-648, RAD-650) against the deployed API. A Ferlease preview reads the QA API from `main`, so a UI PR needs the backend merged first.
-3. Task 3, before the IGV button of RAD-646 is enabled. Without it, the button stays disabled.
+3. Task 3, before the IGV button of RAD-719 is enabled. Without it, the button stays disabled.
 4. Prod: with the portal release that carries the three tasks, after the ETL release that carries RAD-369 (v1.3.0 or later).
 
 No feature flag: nothing calls the routes until the UI ships. No backfill: cases imported before RAD-369 have no coverage and get an empty list (AC17) until they are imported again (out of scope).
@@ -151,4 +151,4 @@ No feature flag: nothing calls the routes until the UI ships. No backfill: cases
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| 2026-12-21 | The gene position, for the IGV button that RAD-646 brought into scope | [RAD-717](https://ferlab-crsj.atlassian.net/browse/RAD-717) (task 3) | — |
+| 2026-12-21 | The gene position, for the IGV button (RAD-719) that RAD-646 brought into scope | [RAD-717](https://ferlab-crsj.atlassian.net/browse/RAD-717) (task 3) | — |
