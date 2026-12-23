@@ -27,7 +27,7 @@ flowchart TB
     subgraph odl["opendatalake: clinvar source, one version"]
         raw["raw: clinvar/&lt;version&gt;/<br>VCF + hgvs4variation"]
         cv1["clinvar_v1"]
-        cm1["clinvar_missense_v1<br>missense on every NP_"]
+        cm1["clinvar_missense_v1<br>missense on every NP_ / YP_"]
         mane["mane_v1"]
         ens["ensembl_transcript_v1"]
     end
@@ -66,7 +66,7 @@ flowchart TB
 - **Download:** a second file in the existing `clinvar` source, [`tab_delimited/hgvs4variation.txt.gz`](https://ftp.ncbi.nlm.nih.gov/pub/clinvar/tab_delimited/README) (542 MB, md5 published). It lands next to the VCF, under the ClinVar version (`20261215`). No new source and no new version rule (AC 5).
   - NCBI updates the file weekly and does not archive it. The 2026-12-15 file was written before the `clinvar_20261215` VCF, so the daily discovery gets the matching pair. A version downloaded again later gets the current file, not the original one.
 - **Contract:** a new contract source `clinvar_missense`, run by the existing `clinvar` Spark command after `clinvar`, as `clingen_dosage` runs its two contracts. Table `clinvar_missense_v1`, schema below.
-- **Extraction, not annotation:** the file already holds ClinVar's translation of each variant to each RefSeq protein. The normalizer only filters lines and splits strings. It knows neither MANE nor Ensembl, and it trusts ClinVar's translation. The file has several lines per variation, one per HGVS expression (genomic, coding, protein…). Three columns are read: `VariationID`, `ProteinExpression` and `ProteinChange`. Two real lines of the 2026-12-15 file, 13 columns, shortened:
+- **Extraction, not annotation:** the file already holds ClinVar's translation of each variant to each RefSeq protein. The normalizer only filters lines and splits strings. It knows neither MANE nor Ensembl, and it trusts ClinVar's translation. The file has several lines per variation, one per HGVS expression (genomic, coding, protein…). Four columns are read: `VariationID`, `NucleotideExpression`, `ProteinExpression` and `ProteinChange`. Two real lines of the 2026-12-15 file, 13 columns, shortened:
 
   ```
   VariationID  Type    NucleotideExpression   ProteinExpression        ProteinChange
@@ -77,12 +77,13 @@ flowchart TB
 - **Filters, in this order:**
   1. **Header:** the `#Symbol` … `OnRefSeqGene` line has exactly the 13 expected columns, else the job fails (story risk "interoperability").
   2. **Protein expression present:** `ProteinExpression` is not `-` (genomic and non-coding lines have none).
-  3. **RefSeq protein:** the accession before `:` starts with `NP_`.
-  4. **One residue replaced by another:** `ProteinChange` is a three-letter amino acid, a position, a three-letter amino acid (`p.Cys972Tyr`). This drops synonymous changes (`p.Ala844=`, `p.(=)`), frameshifts (`p.Arg12fs`) and in-frame indels (`p.Lys5del`, `p.Ala3_Gly4insSer`) (AC 2).
-  5. **Standard amino acids:** both are among the 20 standard ones and differ. This drops stop gains (`p.Arg12Ter`), stop losses (`p.Ter500Arg`) and the rare non-standard codes (`Xaa`: 74 lines, `Try`: 1) (AC 2).
-  6. **Duplicates:** one row per distinct variation, protein and change. A variation listed again with the same protein change, e.g. under another nucleotide expression, gives one row (AC 3; 294 k repeats on the MANE proteins alone).
-  7. **Empty result:** the job fails when no row passes. The previous version stays published.
-- **Versions kept:** every `NP_` protein stays, with its version. The ETL selects MANE Select on the exact version; an expression on another version of the MANE protein (e.g. `NP_000005.2` when MANE names `.3`) stays in the contract but never reaches StarRocks, since residue numbering can differ between versions.
+  3. **Nucleotide expression present:** `NucleotideExpression` is not `-`. Without it, the protein change is not ClinVar's translation and can name the wrong residue (CFTR variation 7120 is `p.Gly551Asp`; its line with no nucleotide expression says `p.Glu551Asp`).
+  4. **RefSeq protein:** the accession before `:` starts with `NP_`, or `YP_` (mitochondrial proteins, e.g. `YP_003024036.1` for MT-ND5).
+  5. **One residue replaced by another:** `ProteinChange` is a three-letter amino acid, a position, a three-letter amino acid (`p.Cys972Tyr`). This drops synonymous changes (`p.Ala844=`, `p.(=)`), frameshifts (`p.Arg12fs`) and in-frame indels (`p.Lys5del`, `p.Ala3_Gly4insSer`) (AC 2).
+  6. **Standard amino acids:** both are among the 20 standard ones and differ. This drops stop gains (`p.Arg12Ter`), stop losses (`p.Ter500Arg`) and the rare non-standard codes (`Xaa`: 74 lines, `Try`: 1) (AC 2).
+  7. **Duplicates:** one row per distinct variation, protein and change. A variation listed again with the same protein change, e.g. under another nucleotide expression, gives one row (AC 3; 294 k repeats on the MANE proteins alone).
+  8. **Empty result:** the job fails when no row passes. The previous version stays published.
+- **Versions kept:** every `NP_` and `YP_` protein stays, with its version. The ETL selects MANE Select on the exact version; an expression on another version of the MANE protein (e.g. `NP_000005.2` when MANE names `.3`) stays in the contract but never reaches StarRocks, since residue numbering can differ between versions.
 - **Docs:** release notes `clinvar_missense/v1.md`, one entry in `contracts.yml`.
 
 `clinvar_missense_v1`: one row per ClinVar variation and missense change on a RefSeq protein (11.5 M rows, 69 k proteins, on the 2026-12-15 file).
@@ -193,4 +194,5 @@ No backfill: the table is rebuilt whole at each import. No feature flag.
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| … | … | … | … |
+| 2026-12-23 | Filter 3 (nucleotide expression present), found in the OpenDataLake implementation: a line with no `NucleotideExpression` is not ClinVar's translation and can name the wrong residue. Added to the opendatalake filters. | — | Spec updated in this PR; re-approval by the spec reviewer |
+| 2026-12-23 | Filter 4 (RefSeq protein) keeps `YP_` too, found in the OpenDataLake implementation: mitochondrial proteins have a `YP_` accession, not `NP_`. Added to the opendatalake filters. | — | Spec updated in this PR; re-approval by the spec reviewer |
