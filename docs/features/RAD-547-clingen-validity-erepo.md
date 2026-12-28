@@ -3,9 +3,9 @@
 ## Story
 
 - **Link:** [RAD-547](https://ferlab-crsj.atlassian.net/browse/RAD-547) (epic [RAD-70](https://ferlab-crsj.atlassian.net/browse/RAD-70); relates to [RAD-584](https://ferlab-crsj.atlassian.net/browse/RAD-584), HGNC reference, and [RAD-585](https://ferlab-crsj.atlassian.net/browse/RAD-585), ClinGen dosage)
-- **Assigned reviewer:** to be assigned
-- **Status:** Draft
-- **Branch (all repos):** `feat/rad-547-clingen-validity-erepo`
+- **Assigned reviewer:** Emmanuel Nau
+- **Status:** Approved
+- **Branches:** `feat/rad-721-clingen-contracts` (opendatalake, task 1), `feat/rad-722-clingen-tables` (etl, task 2)
 - **Acceptance criteria** (copied from the story on 2026-12-18):
   - **AC1:** one row per gene-disease curation: symbol, HGNC ID, disease label, MONDO ID, mode of inheritance, classification, expert panel, date.
   - **AC2:** the HGNC ID column is named `hgnc_id`, the key readers join on.
@@ -72,13 +72,13 @@ flowchart TB
   - Gene validity: the date on the `FILE CREATED` line of the title block (`FILE CREATED: 2026-12-18` → `2026-12-18`), read with a byte range as ClinGen dosage does. The server answers a range with `206`. The file is generated on each request, so a new version lands every day.
   - Evidence Repository: the discovery date (`2026-12-18`), since the export carries no date or version of its own. No extra request at discovery. A new version, a 34 MB download (about 3 minutes), lands every day even when nothing changed; Radiant reads weekly.
 - **Contracts:** `clingen_gene_validity_v1` and `clingen_variant_classification_v1`. Schemas below.
-- **Format checks (story risk "interoperability"):** the job fails when the gene-validity header (the row after the first `+++` line) is not the 10 expected columns, or when the export header is not the 20 expected columns. A row with another number of cells fails the job. The last good version stays published.
+- **Format checks (story risk "interoperability"):** the job fails when the gene-validity header (the row after the first `+++` line) is not the 10 expected columns, or when the export header is not the 20 expected columns. A row with another number of cells fails the job, and so does a file with no row, or an empty or repeated `curation_id` or `Uuid`: an empty version would empty the StarRocks tables, and a repeated key would silently overwrite a row. The last good version stays published.
 - **Missing Variation IDs:** 1,567 of 14,312 export rows have `-` as `ClinVar Variation Id` on 2026-12-18. The export misses the link more than the variant: the ClinGen Allele Registry links 1,475 of them to a ClinVar variation.
   - **Download:** a new optional step of the download DAG, declared by the source config, runs after the files land and before `finalize_download`, like `download_history`. It sends one bulk query to the [ClinGen Allele Registry API](http://reg.clinicalgenome.org/doc/) (spec `AlleleRegistry_1.01.xx_api_v1.pdf`, "Bulk query of alleles with HGVS expressions or identifiers") and lands its answer as `allele_registry_clinvar.tsv` (`caid`, `variation_id`) in the same version folder, so each version stays replayable.
     - **Request:** `POST https://reg.genome.network/alleles?file=id&fields=none+@id+externalRecords.ClinVarVariations`. No authentication: the registry accepts GET and POST without an account, only PUT (registration) needs one.
     - **Body:** plain text, one identifier per line: the export's `Allele Registry Id` of each `-` row (e.g. `CA16020846`); every row has one. Under 1 million lines per request, as the registry's [performance guide](https://reg.clinicalgenome.org/redmine/projects/clingen-allele-registry/wiki/ClinGen_Allele_Registry_Performance_and_Guidelines) advises. 1,567 lines on 2026-12-18, answered in under a second.
     - **Response:** a JSON array with one element per line, in the order of the body. An element is `{"@id": "http://reg.genome.network/allele/CA16020846", "externalRecords": {"ClinVarVariations": [{"variationId": 805819, …}]}}`; `externalRecords` is absent when ClinVar has no variation. A line the registry cannot resolve gives an error object (`errorType`, e.g. `NotFound`) and does not affect the others.
-    - **Mapping:** `caid` is the identifier sent, which the last segment of `@id` repeats (1,567 of 1,567 on 2026-12-18). `variation_id` is the `variationId` of `ClinVarVariations`, never more than one on 2026-12-18. A line with an error object or no ClinVar link gives no row; their count is logged.
+    - **Mapping:** `caid` is the identifier sent, which the last segment of `@id` repeats (1,567 of 1,567 on 2026-12-18). `variation_id` is the `variationId` of `ClinVarVariations`, never more than one on 2026-12-18. A line with an error object, a blank node `@id` (`_:CA`, which the registry gives for some ids it cannot resolve) or no ClinVar link gives no row; their count is logged. When no id is linked at all, the step logs a warning and does not fail: those rows are then dropped by the normalizer and counted.
     - **Failure:** if the call fails (network error, HTTP status other than 200, or an array whose length differs from the number of lines sent), the task fails, so the download job fails. The version is not published, the previous one stays, and the ETL keeps reading it.
   - **Normalizer:** a `-` row takes the Variation ID the registry gives for its Allele Registry Id. A row with neither (92 on 2026-12-18) is dropped and its count is logged (AC 5).
 - **Docs:** one release-notes file per contract, one entry each in `contracts.yml` and in the sources table of the README.
@@ -125,8 +125,8 @@ flowchart TB
 - **Tables:** two new shared open-data tables, created by the init DAG (`IF NOT EXISTS`). Schemas below.
 - **Insert:** `import_open_data` runs one `INSERT OVERWRITE` per table from its contract, as for `clingen_dosage_region`. A newer download replaces the whole table: a curation absent from it is removed (AC 4).
 - **HGNC id:** the gene-validity insert left-joins `hgnc_gene_lookup` on `id_type = 'hgnc'`, so `hgnc_id` is the current HGNC gene, a merged id included. Without a match, `hgnc_id` is null and the row is kept. Same rule as `clingen_dosage_gene`.
-- **Locus:** the variant insert left-joins the StarRocks `clinvar` table on `name = CAST(variation_id AS STRING)` (`name` is a `varchar`) and takes its `locus_id`, the key of the variant tables. A Variation ID absent from the ClinVar release in use keeps its row with a null `locus_id`. Checked on prod on 2026-12-18: 12,685 of the 12,734 export IDs and 1,465 of 1,471 registry IDs match, each on a single `clinvar` row with a `locus_id`.
-- **Order and gate:** each insert is skipped when its contract is held back (no pre-contract table). The gene-validity insert runs after `insert_hgnc_gene_lookup` and is rebuilt when its contract or one of the HGNC sources moves. The variant insert runs after `insert_clinvar` and is rebuilt when its contract or ClinVar moves.
+- **Locus:** the variant insert left-joins the StarRocks `clinvar` table on `name = CAST(variation_id AS STRING)` (`name` is a `varchar`) and takes its `locus_id`, the key of the variant tables. `clinvar` has no key on `name`, so the insert takes the lowest `locus_id` of a Variation ID: a Variation ID on several loci keeps the same row at every import. A Variation ID absent from the ClinVar release in use keeps its row with a null `locus_id`. Checked on prod on 2026-12-18: 12,685 of the 12,734 export IDs and 1,465 of 1,471 registry IDs match, each on a single `clinvar` row with a `locus_id`.
+- **Order and gate:** each insert is skipped when its contract is held back (no pre-contract table). The gene-validity insert runs after `insert_hgnc_gene_lookup` and is rebuilt when its contract or one of the HGNC sources moves. The variant insert runs after `insert_clinvar` and is rebuilt when its contract or ClinVar moves, and on every run while ClinVar is held back: a held-back source never counts as unchanged.
 - **Release:** both contracts enter `ICEBERG_OPEN_DATA_CONTRACT_MAPPING`, so `open_data_release` records them. Both sources join the list of contract sources with no pre-contract Radiant table in the ETL `CLAUDE.md`. Not added to the reannotation watch lists: nothing is denormalised into the variant tables.
 - **Weekly refresh:** every Saturday, `reannotate_open_data` triggers `import_open_data`, which reads the latest versions.
 - **QA (dbt):** sources for both tables. Accepted values on `classification` and `moi` (gene validity) and `classification` (variants), so a new ClinGen value fails a test. `hgnc_id` format test. Each criterion matches `^[PB][A-Z]+[0-9](_(Supporting|Moderate|Strong|Very Strong|Stand Alone))?$`.
@@ -141,7 +141,7 @@ flowchart TB
 | `disease_label` | VARCHAR(255) NOT NULL | |
 | `mondo_id` | VARCHAR(32) NOT NULL | |
 | `moi` | VARCHAR(8) NOT NULL | `AD`, `AR`, `XL`, `SD`, `MT`, `UD` |
-| `sop` | VARCHAR(16) NULL | |
+| `sop` | VARCHAR(16) NULL | null when ClinGen leaves it empty |
 | `classification` | VARCHAR(64) NOT NULL | 7 values, see the contract |
 | `classification_date` | DATE NOT NULL | |
 | `expert_panel` | VARCHAR(255) NOT NULL | |
@@ -155,8 +155,8 @@ flowchart TB
 | `locus_id` | BIGINT NULL | from `clinvar` by Variation ID, the key readers join the variants on; null when ClinVar does not have the variation |
 | `variation_id` | INT NOT NULL | ClinVar Variation ID |
 | `caid` | VARCHAR(16) NULL | ClinGen allele id |
-| `variation_name` | VARCHAR(255) NULL | |
-| `hgvs` | ARRAY<VARCHAR(255)> NOT NULL | |
+| `variation_name` | VARCHAR(65533) NULL | a long insertion can exceed 255 characters |
+| `hgvs` | ARRAY<VARCHAR(65533)> NOT NULL | same |
 | `symbol` | VARCHAR(64) NOT NULL | |
 | `disease` | VARCHAR(255) NOT NULL | |
 | `mondo_id` | VARCHAR(32) NOT NULL | |
@@ -190,7 +190,7 @@ No UX or Labels task: no user-visible text.
 ## Merge and rollout order
 
 1. opendatalake: task 1 merged and deployed. The daily discovery lands the first versions. Skipped → the ETL preflight fails on the missing Iceberg tables, unless `RADIANT_OPEN_DATA_USE_LEGACY_TABLES` is `*` (the default) or lists `clingen_gene_validity` and `clingen_variant_classification`.
-2. etl: task 2, after RAD-584 is deployed. Right after the deploy and with no import running, run the init DAG (creates the two tables), then `import_open_data` with `skip_legacy_tables` and `force_import` off. Skipped init → the Saturday `reannotate_open_data` preflight fails and no open-data source is refreshed.
+2. etl: task 2, after RAD-584 is deployed. Right after the deploy and with no import running, run the init DAG (creates the two tables), then `import_open_data` with `force_import` off and `skip_legacy_tables` on, as the RAD-585 and RAD-549 notes do: the import then leaves the held-back sources alone. Steps in the etl `upgrade-notes/RAD-722.yaml`. Skipped init → the Saturday `reannotate_open_data` preflight fails and no open-data source is refreshed.
 3. Same order on prod.
 
 No backfill: the tables are rebuilt whole at each import. No feature flag.
@@ -226,14 +226,19 @@ None.
 
 | | |
 |---|---|
-| Reviewer | **to be assigned** |
-| Date | … |
+| Reviewer | Emmanuel Nau |
+| Date | 2026-12-18 |
 | Plan review duration | … min |
-| Decision | Approved / Approved with adjustments / Rework needed |
-| Comments | … |
+| Decision | Approved with adjustments |
+| Comments | Review comments on PR #80, applied before its merge (batched suggestions, nullable `variation_name` and `moi`, cast of the ClinVar join). |
 
 ## Deviation log
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| … | … | … | … |
+| 2026-12-23 | The Allele Registry answers some ids it cannot resolve with a blank node `@id` (`_:CA`) instead of an `errorType` (3 ids on 2026-12-23), which failed the whole download. Counted as unresolved. | — | Found by the local test of radiant-open-datalake#59; to be confirmed by Emmanuel Nau |
+| 2026-12-23 | An empty ClinGen file would publish an empty version, which the ETL would load over the previous one, and a repeated `curation_id` or `Uuid` would be silently overwritten by the primary key. The ODL job fails on both. | — | radiant-open-datalake#59; to be confirmed by Emmanuel Nau |
+| 2026-12-28 | `clinvar` has no key on `name`: a Variation ID on several loci would let the `uuid` key keep a `locus_id` at random. The insert takes the lowest one. Same result as the plain join on prod data of 2026-12-18. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
+| 2026-12-28 | An HGVS over 255 characters (long insertion) would fail the insert at the end of the `import_open_data` chain, and with it every later task. `variation_name` and the `hgvs` elements widened to `VARCHAR(65533)`. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
+| 2026-12-28 | The contract carries an empty `sop` as `""`, not null. Stored as null in StarRocks. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
+| 2026-12-28 | Rollout: `skip_legacy_tables` on, as the RAD-585 and RAD-549 notes, instead of off. Off, the one-time import would reload every held-back source too. | — | to be confirmed by Emmanuel Nau |
