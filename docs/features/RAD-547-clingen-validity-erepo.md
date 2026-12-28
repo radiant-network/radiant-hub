@@ -3,8 +3,8 @@
 ## Story
 
 - **Link:** [RAD-547](https://ferlab-crsj.atlassian.net/browse/RAD-547) (epic [RAD-70](https://ferlab-crsj.atlassian.net/browse/RAD-70); relates to [RAD-584](https://ferlab-crsj.atlassian.net/browse/RAD-584), HGNC reference, and [RAD-585](https://ferlab-crsj.atlassian.net/browse/RAD-585), ClinGen dosage)
-- **Assigned reviewer:** to be assigned
-- **Status:** Draft
+- **Assigned reviewer:** Emmanuel Nau
+- **Status:** Approved
 - **Branches:** `feat/rad-721-clingen-contracts` (opendatalake, task 1), `feat/rad-722-clingen-tables` (etl, task 2)
 - **Acceptance criteria** (copied from the story on 2026-12-18):
   - **AC1:** one row per gene-disease curation: symbol, HGNC ID, disease label, MONDO ID, mode of inheritance, classification, expert panel, date.
@@ -78,7 +78,7 @@ flowchart TB
     - **Request:** `POST https://reg.genome.network/alleles?file=id&fields=none+@id+externalRecords.ClinVarVariations`. No authentication: the registry accepts GET and POST without an account, only PUT (registration) needs one.
     - **Body:** plain text, one identifier per line: the export's `Allele Registry Id` of each `-` row (e.g. `CA16020846`); every row has one. Under 1 million lines per request, as the registry's [performance guide](https://reg.clinicalgenome.org/redmine/projects/clingen-allele-registry/wiki/ClinGen_Allele_Registry_Performance_and_Guidelines) advises. 1,567 lines on 2026-12-18, answered in under a second.
     - **Response:** a JSON array with one element per line, in the order of the body. An element is `{"@id": "http://reg.genome.network/allele/CA16020846", "externalRecords": {"ClinVarVariations": [{"variationId": 805819, …}]}}`; `externalRecords` is absent when ClinVar has no variation. A line the registry cannot resolve gives an error object (`errorType`, e.g. `NotFound`) and does not affect the others.
-    - **Mapping:** `caid` is the identifier sent, which the last segment of `@id` repeats (1,567 of 1,567 on 2026-12-18). `variation_id` is the `variationId` of `ClinVarVariations`, never more than one on 2026-12-18. A line with an error object, a blank node `@id` (`_:CA`, which the registry gives for some ids it cannot resolve) or no ClinVar link gives no row; their count is logged.
+    - **Mapping:** `caid` is the identifier sent, which the last segment of `@id` repeats (1,567 of 1,567 on 2026-12-18). `variation_id` is the `variationId` of `ClinVarVariations`, never more than one on 2026-12-18. A line with an error object, a blank node `@id` (`_:CA`, which the registry gives for some ids it cannot resolve) or no ClinVar link gives no row; their count is logged. When no id is linked at all, the step logs a warning and does not fail: those rows are then dropped by the normalizer and counted.
     - **Failure:** if the call fails (network error, HTTP status other than 200, or an array whose length differs from the number of lines sent), the task fails, so the download job fails. The version is not published, the previous one stays, and the ETL keeps reading it.
   - **Normalizer:** a `-` row takes the Variation ID the registry gives for its Allele Registry Id. A row with neither (92 on 2026-12-18) is dropped and its count is logged (AC 5).
 - **Docs:** one release-notes file per contract, one entry each in `contracts.yml` and in the sources table of the README.
@@ -226,19 +226,19 @@ None.
 
 | | |
 |---|---|
-| Reviewer | **to be assigned** |
-| Date | … |
+| Reviewer | Emmanuel Nau |
+| Date | 2026-12-18 |
 | Plan review duration | … min |
-| Decision | Approved / Approved with adjustments / Rework needed |
-| Comments | … |
+| Decision | Approved with adjustments |
+| Comments | Review comments on PR #80, applied before its merge (batched suggestions, nullable `variation_name` and `moi`, cast of the ClinVar join). |
 
 ## Deviation log
 
 | Date | Need found | Option A: new ticket (link) | Option B: re-approval (by whom, when) |
 |---|---|---|---|
-| 2026-12-23 | The Allele Registry answers some ids it cannot resolve with a blank node `@id` (`_:CA`) instead of an `errorType` (3 ids on 2026-12-23), which failed the whole download. Counted as unresolved. | — | Found by the local test of radiant-open-datalake#59; to be confirmed by the spec reviewer |
-| 2026-12-23 | An empty ClinGen file would publish an empty version, which the ETL would load over the previous one, and a repeated `curation_id` or `Uuid` would be silently overwritten by the primary key. The ODL job fails on both. | — | radiant-open-datalake#59; to be confirmed by the spec reviewer |
+| 2026-12-23 | The Allele Registry answers some ids it cannot resolve with a blank node `@id` (`_:CA`) instead of an `errorType` (3 ids on 2026-12-23), which failed the whole download. Counted as unresolved. | — | Found by the local test of radiant-open-datalake#59; to be confirmed by Emmanuel Nau |
+| 2026-12-23 | An empty ClinGen file would publish an empty version, which the ETL would load over the previous one, and a repeated `curation_id` or `Uuid` would be silently overwritten by the primary key. The ODL job fails on both. | — | radiant-open-datalake#59; to be confirmed by Emmanuel Nau |
 | 2026-12-28 | `clinvar` has no key on `name`: a Variation ID on several loci would let the `uuid` key keep a `locus_id` at random. The insert takes the lowest one. Same result as the plain join on prod data of 2026-12-18. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
 | 2026-12-28 | An HGVS over 255 characters (long insertion) would fail the insert at the end of the `import_open_data` chain, and with it every later task. `variation_name` and the `hgvs` elements widened to `VARCHAR(65533)`. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
 | 2026-12-28 | The contract carries an empty `sop` as `""`, not null. Stored as null in StarRocks. | — | Review of radiant-portal-pipeline#433, 2026-12-28 |
-| 2026-12-28 | Rollout: `skip_legacy_tables` on, as the RAD-585 and RAD-549 notes, instead of off. Off, the one-time import would reload every held-back source too. | — | to be confirmed by the spec reviewer |
+| 2026-12-28 | Rollout: `skip_legacy_tables` on, as the RAD-585 and RAD-549 notes, instead of off. Off, the one-time import would reload every held-back source too. | — | to be confirmed by Emmanuel Nau |
